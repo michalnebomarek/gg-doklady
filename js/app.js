@@ -6,6 +6,7 @@ import {
 } from "./logic.js";
 import { FALLBACK_CATEGORY } from "./defaults.js";
 import { findPaymentQR, pdfPreview } from "./qr.js";
+import { editPhoto, imagesToPdf } from "./photo.js";
 import { kontrolaLine, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky } from "./views-extra.js";
 import { $view, ICON, NEW, esc, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
 
@@ -99,6 +100,7 @@ async function viewNovy() {
     suffixes: files.map((_, i) => (i === 0 ? "" : `str ${i + 1}`)),
     confirmDup: false,
     qr: null, qrState: null, // null | "hledám" | "nic"
+    merge: true, // víc fotek spojit do jednoho PDF
   };
 
   let previewUrl = null;
@@ -122,9 +124,14 @@ async function viewNovy() {
   const localPick = document.createElement("input");
   localPick.type = "file";
   localPick.multiple = true;
-  localPick.onchange = () => {
+  localPick.onchange = async () => {
     readForm();
-    for (const x of localPick.files) { files.push(x); form.suffixes.push(files.length === 1 ? "" : `str ${files.length}`); }
+    const fromCamera = localPick.dataset.mode === "camera";
+    for (let x of localPick.files) {
+      if (fromCamera && x.type.startsWith("image/")) x = await editPhoto(x);
+      files.push(x);
+      form.suffixes.push(files.length === 1 ? "" : `str ${files.length}`);
+    }
     localPick.value = "";
     updatePreview();
     render();
@@ -172,16 +179,27 @@ async function viewNovy() {
     }
   }
 
+  function mergeable() {
+    return files.length > 1 && files.every((x) => x.type.startsWith("image/"));
+  }
+
   function render() {
     const month = monthOf(form.kdy);
     const folder = form.uhrada === "pokladna" ? "Pokladna" : "Karta";
-    const names = files.map((x, i) => fileName(month, form.num, extensionOf(x.name, x.type), form.suffixes[i]));
+    const merging = mergeable() && form.merge;
+    const names = merging ? [fileName(month, form.num, "pdf")] : files.map((x, i) => fileName(month, form.num, extensionOf(x.name, x.type), form.suffixes[i]));
     $view.innerHTML = h`
       <main class="nopad-b">
         <button type="button" class="back plain" data-act="cancel">${ICON.left}zpět</button>
         <h1 class="title">nový doklad</h1>
       </main>
       <div class="preview">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="file"><b>${esc(extensionOf(files[0].name, files[0].type))}</b>${esc(files[0].name)}</div>` : `<div class="file">zatím bez souboru<div class="hrow center mt"><button type="button" class="btn small" data-act="nf-camera">${ICON.camera}vyfotit</button><button type="button" class="btn sec small" data-act="nf-pick">${ICON.upload}soubor</button></div></div>`}</div>
+      ${files.length ? h`<div class="hrow wrap pv-tools">
+        ${files[0].type.startsWith("image/") ? `<button type="button" class="chip" data-act="nf-edit">oříznout a srovnat</button>` : ""}
+        <button type="button" class="chip" data-act="nf-camera">${files.every((x) => x.type.startsWith("image/")) ? "+ vyfotit další stránku" : "+ vyfotit další"}</button>
+        <button type="button" class="chip" data-act="nf-pick">+ soubor</button>
+        ${files.length > 1 ? `<span class="muted small">${f.plural(files.length, "soubor", "soubory", "souborů")}</span>` : ""}
+      </div>` : ""}
       <main>
         ${form.qr ? `<p class="msg qr"><span class="dot pokladna"></span>z QR platby: ${form.qr.amount != null ? `<b>${form.qr.currency === "CZK" ? f.kc(form.qr.amount) : f.eur(form.qr.amount)}</b>` : ""}${form.qr.vs ? ` · VS ${esc(form.qr.vs)}` : ""}${form.qr.dueDate ? ` · splatnost ${f.dateShort(form.qr.dueDate)}` : ""}</p>`
           : form.qrState === "hledám" ? `<p class="msg qr muted">hledám QR platbu…</p>` : ""}
@@ -212,7 +230,10 @@ async function viewNovy() {
             <select id="akce" name="akce"><option value="">bez akce</option>${akce.map((a) => `<option ${a.name === form.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová akce…</option></select>
             ${form.addingAkce ? newItemRow("akce", "např. Giro d’Italia 2027") : ""}</div>
           <div class="field"><label for="pozn">poznámka</label><input id="pozn" name="pozn" value="${esc(form.pozn)}" placeholder="nepovinné" autocomplete="off"></div>
-          ${files.length > 1 ? h`<div class="field"><span class="lbl">další soubory ke stejnému dokladu (dovětek v názvu)</span>
+          ${mergeable() ? h`<div class="field"><span class="lbl">víc fotek</span><div class="choice">
+            <button type="button" class="${form.merge ? "on" : ""}" data-merge="1">spojit do jednoho pdf</button>
+            <button type="button" class="${form.merge ? "" : "on"}" data-merge="0">nechat zvlášť</button></div></div>` : ""}
+          ${files.length > 1 && !merging ? h`<div class="field"><span class="lbl">další soubory ke stejnému dokladu (dovětek v názvu)</span>
             ${files.slice(1).map((x, i) => `<input class="suffix" data-i="${i + 1}" value="${esc(form.suffixes[i + 1])}" aria-label="dovětek pro ${esc(x.name)}">`).join("")}
           </div>` : ""}
           <div id="warn"></div>
@@ -272,7 +293,12 @@ async function viewNovy() {
       }
     }
     const folder = form.uhrada === "pokladna" ? "Pokladna" : "Karta";
-    const fileRecs = await Promise.all(files.map(async (x, i) => ({
+    let saveFiles = files;
+    if (mergeable() && form.merge) {
+      document.querySelector("[data-act=save]").textContent = "spojuju fotky…";
+      saveFiles = [await imagesToPdf(files, fileName(month, form.num, "pdf"))];
+    }
+    const fileRecs = await Promise.all(saveFiles.map(async (x, i) => ({
       name: fileName(month, form.num, extensionOf(x.name, x.type), form.suffixes[i]),
       mime: x.type,
       size: x.size,
@@ -321,7 +347,7 @@ async function viewNovy() {
   $view.oninput = (e) => {
     if (e.target.id === "co") {
       clearTimeout(timer);
-      timer = setTimeout(async () => { readForm(); await recompute(); refresh(); }, 400);
+      timer = setTimeout(async () => { if (!document.getElementById("f")) return; readForm(); await recompute(); if (document.getElementById("f")) refresh(); }, 400);
     }
     if (e.target.id === "num") { form.num = e.target.value; form.numTouched = true; }
   };
@@ -346,8 +372,13 @@ async function viewNovy() {
     if (b.dataset.uhrada) { readForm(); form.uhrada = b.dataset.uhrada; render(); }
     if (b.dataset.platil) { readForm(); form.platil = b.dataset.platil; render(); }
     if (b.dataset.act === "save") save();
-    if (b.dataset.act === "nf-camera") { localPick.accept = "image/*"; localPick.capture = "environment"; localPick.click(); }
-    if (b.dataset.act === "nf-pick") { localPick.accept = "image/*,application/pdf"; localPick.removeAttribute("capture"); localPick.click(); }
+    if (b.dataset.merge) { readForm(); form.merge = b.dataset.merge === "1"; render(); }
+    if (b.dataset.act === "nf-edit") {
+      readForm();
+      editPhoto(files[0]).then((x) => { files[0] = x; updatePreview(); render(); });
+    }
+    if (b.dataset.act === "nf-camera") { localPick.accept = "image/*"; localPick.setAttribute("capture", "environment"); localPick.dataset.mode = "camera"; localPick.click(); }
+    if (b.dataset.act === "nf-pick") { localPick.accept = "image/*,application/pdf"; localPick.removeAttribute("capture"); localPick.dataset.mode = "pick"; localPick.click(); }
     if (b.dataset.act === "new-kat") addNew("kat");
     if (b.dataset.act === "new-akce") addNew("akce");
     if (b.dataset.act === "cancel-kat") { readForm(); form.addingKat = false; render(); }
@@ -623,10 +654,12 @@ document.getElementById("scrim").onclick = closeMenu;
 // výběr souborů a fotoaparát
 const cam = document.getElementById("camera");
 const pick = document.getElementById("pick");
-function onFiles(e) {
-  const files = [...e.target.files];
+async function onFiles(e) {
+  let files = [...e.target.files];
   e.target.value = "";
   if (!files.length) return;
+  // fotka z fotoaparátu: hned nabídnout ořez a srovnání
+  if (e.target.id === "camera") files = await Promise.all(files.map((x) => (x.type.startsWith("image/") ? editPhoto(x) : x)));
   if (state.pendingFor.startsWith("soubor:")) {
     const id = state.pendingFor.slice(7);
     state.pendingFor = "doklad";

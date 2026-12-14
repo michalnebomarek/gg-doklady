@@ -15,7 +15,8 @@ Každý krok končí verzí, kterou jde vyzkoušet v mobilu na https://michalneb
 - Zápůjčky od společníků: smlouva, vrácení, kolik zbývá.
 - Vyrovnání: označit jako proplacené.
 - Uzávěrka měsíce: „připraveno pro účetní“.
-- Dál: načtení QR Platby, ořez fotky a víc stránek do PDF.
+- Načtení QR Platby z fotky i PDF (částka, VS).
+- Ořez a srovnání fotky (4 rohy), zvýraznění, víc fotek do jednoho PDF.
 
 ## Krok 2 – napojení na Google
 - Návod pro Michala: Google Cloud projekt, zapnout Drive, Sheets a Picker API, OAuth klient, testovací uživatel. Údaje Michal vloží v appce do Nastavení (ne do kódu).
@@ -28,7 +29,7 @@ Každý krok končí verzí, kterou jde vyzkoušet v mobilu na https://michalneb
 ## Krok 3 – pohodlí v telefonu
 - Offline fronta: bez signálu doklad počká v telefonu a odešle se sám.
 - Sdílení do appky (v mailu nebo souborech „sdílet → gg doklady“).
-- Ořez a vyrovnání fotky, víc stránek do jednoho PDF.
+
 
 ## Krok 4 – rozšíření do Chromu pro Gmail
 - Otevřeš fakturu v Gmailu, klikneš na rozšíření, vybereš akci a datum, uložíš. Soubor jde rovnou na Disk a řádek do tabulky, stejnou cestou jako z appky.
