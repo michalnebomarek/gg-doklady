@@ -86,3 +86,11 @@ test("formátování", () => {
   assert.equal(F.shiftMonth("2026-01", -1), "2025-12");
   assert.equal(F.plural(3, "doklad", "doklady", "dokladů"), "3 doklady");
 });
+
+test("QR Platba a QR Faktura", () => {
+  const p = L.parseQRPayment("SPD*1.0*ACC:CZ5855000000001265098001*AM:480.50*CC:CZK*X-VS:0001234*DT:20261220*MSG:Faktura 2026/15");
+  assert.deepEqual(p, { amount: 480.5, currency: "CZK", vs: "1234", date: null, dueDate: "2026-12-20", msg: "Faktura 2026/15" });
+  assert.equal(L.parseQRPayment("SPD*1.0*AM:18.00*CC:EUR").currency, "EUR");
+  assert.equal(L.parseQRPayment("SID*1.0*ID:FA15*DD:20261201*AM:1210*VS:15").date, "2026-12-01");
+  assert.equal(L.parseQRPayment("https://example.com"), null);
+});

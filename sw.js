@@ -1,11 +1,11 @@
 // Service worker: appka funguje i bez signálu. Ukládá jen vlastní soubory appky,
 // žádná data dokladů. Při nové verzi změň VERSION (stejně jako v js/version.js).
-const VERSION = "0.3.0";
+const VERSION = "0.3.1";
 const CACHE = `gg-doklady-${VERSION}`;
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "css/fonts.css", "css/tokens.css", "css/app.css",
-  "js/version.js", "js/app.js", "js/ui.js", "js/bank.js", "js/views-extra.js", "js/format.js", "js/logic.js", "js/store.js", "js/defaults.js", "js/demo-data.js",
+  "js/version.js", "js/app.js", "js/ui.js", "js/bank.js", "js/views-extra.js", "js/qr.js", "vendor/jsQR.js", "js/format.js", "js/logic.js", "js/store.js", "js/defaults.js", "js/demo-data.js",
   "assets/fonts/inter-latin-400-normal.woff2", "assets/fonts/inter-latin-500-normal.woff2",
   "assets/fonts/inter-latin-600-normal.woff2", "assets/fonts/inter-latin-700-normal.woff2",
   "assets/fonts/inter-latin-ext-400-normal.woff2", "assets/fonts/inter-latin-ext-500-normal.woff2",

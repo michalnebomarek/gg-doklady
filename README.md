@@ -21,3 +21,5 @@ Teď běží ve **zkušebním režimu** s vymyšlenými daty. Nic se nikam nepos
 - Podklady a zadání: [docs/](docs/)
 
 Písmo: Inter (SIL Open Font License), PP Mori po dodání souborů.
+
+Přibalené knihovny (běží jen v telefonu): jsQR (Apache 2.0) na čtení QR kódů, PDF.js od Mozilly (Apache 2.0) na náhledy a QR v PDF. Licence jsou ve složce `vendor/`.

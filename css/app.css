@@ -199,3 +199,4 @@ input[type=date] { min-height: 48px; }
 .checklist p { display: flex; align-items: baseline; margin: 0 0 var(--sp-2); }
 .msg.ok { border-color: #8ee9c9; background: #f0fff9; margin: var(--sp-3) 0 var(--sp-2); }
 .person small + b + small { margin-top: 2px; }
+.msg.qr { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; }

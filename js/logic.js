@@ -216,3 +216,27 @@ export function parseAmount(input) {
   const n = Number(s);
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
 }
+
+/**
+ * Česká QR Platba (SPD) nebo QR Faktura (SID). Vrací { amount, currency, vs, date, dueDate, msg } nebo null.
+ * "SPD*1.0*ACC:CZ...*AM:480.50*CC:CZK*X-VS:123*DT:20261220*MSG:Faktura 2026/15"
+ */
+export function parseQRPayment(text) {
+  const s = String(text || "").trim();
+  if (!/^(SPD|SID)\*/i.test(s)) return null;
+  const fields = {};
+  for (const part of s.split("*").slice(2)) {
+    const i = part.indexOf(":");
+    if (i > 0) fields[part.slice(0, i).toUpperCase()] = part.slice(i + 1);
+  }
+  const iso = (d) => (/^\d{8}$/.test(d || "") ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}` : null);
+  const amount = fields.AM != null ? Number(fields.AM) : null;
+  return {
+    amount: Number.isFinite(amount) ? amount : null,
+    currency: (fields.CC || "CZK").toUpperCase(),
+    vs: (fields["X-VS"] || fields.VS || "").replace(/^0+/, "") || null,
+    date: iso(fields.DD), // datum vystavení (QR Faktura)
+    dueDate: iso(fields.DT),
+    msg: (fields.MSG || fields.ON || "").replace(/\+/g, " ").trim() || null,
+  };
+}

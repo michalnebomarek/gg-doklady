@@ -5,6 +5,7 @@ import {
   monthTotals, mostCommonAkce, numberGaps, parseAmount, settlement, settlementTotals, suggest,
 } from "./logic.js";
 import { FALLBACK_CATEGORY } from "./defaults.js";
+import { findPaymentQR, pdfPreview } from "./qr.js";
 import { kontrolaLine, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky } from "./views-extra.js";
 import { $view, ICON, NEW, esc, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
 
@@ -97,13 +98,23 @@ async function viewNovy() {
     num: await store.nextNumber(monthOf(pre?.kdy || f.today())), numTouched: false,
     suffixes: files.map((_, i) => (i === 0 ? "" : `str ${i + 1}`)),
     confirmDup: false,
+    qr: null, qrState: null, // null | "hledám" | "nic"
   };
 
   let previewUrl = null;
   function updatePreview() {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     const firstImg = files.find((x) => x.type.startsWith("image/"));
     previewUrl = firstImg ? URL.createObjectURL(firstImg) : null;
+    const pdf = !firstImg && files.find((x) => x.type === "application/pdf");
+    if (pdf) {
+      pdfPreview(pdf).then((url) => {
+        if (!url || previewUrl) return;
+        previewUrl = url;
+        const box = document.querySelector(".preview");
+        if (box) box.innerHTML = `<img src="${url}" alt="náhled dokladu">`;
+      });
+    }
   }
   updatePreview();
 
@@ -117,7 +128,32 @@ async function viewNovy() {
     localPick.value = "";
     updatePreview();
     render();
+    scanQR();
   };
+
+  // QR Platba: doplní částku a VS, pokud je uživatel ještě nevyplnil
+  async function scanQR() {
+    if (!files.length || form.qr) return;
+    form.qrState = "hledám";
+    readFormSafe();
+    render();
+    const qr = await findPaymentQR(files[0]);
+    if (!document.getElementById("f")) return; // uživatel mezitím odešel
+    readForm();
+    form.qrState = qr ? null : "nic";
+    if (qr) {
+      form.qr = qr;
+      if (qr.vs) form.vs = qr.vs;
+      if (qr.amount != null) {
+        if (qr.currency === "CZK" && !parseAmount(form.kolik)) form.kolik = f.amountInput(qr.amount);
+        if (qr.currency === "EUR" && !parseAmount(form.eur)) form.eur = f.amountInput(qr.amount);
+      }
+    }
+    const active = document.activeElement?.id;
+    render();
+    if (active) document.getElementById(active)?.focus();
+  }
+  function readFormSafe() { if (document.getElementById("f")) readForm(); }
 
   async function recompute() {
     const month = monthOf(form.kdy);
@@ -147,6 +183,8 @@ async function viewNovy() {
       </main>
       <div class="preview">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="file"><b>${esc(extensionOf(files[0].name, files[0].type))}</b>${esc(files[0].name)}</div>` : `<div class="file">zatím bez souboru<div class="hrow center mt"><button type="button" class="btn small" data-act="nf-camera">${ICON.camera}vyfotit</button><button type="button" class="btn sec small" data-act="nf-pick">${ICON.upload}soubor</button></div></div>`}</div>
       <main>
+        ${form.qr ? `<p class="msg qr"><span class="dot pokladna"></span>z QR platby: ${form.qr.amount != null ? `<b>${form.qr.currency === "CZK" ? f.kc(form.qr.amount) : f.eur(form.qr.amount)}</b>` : ""}${form.qr.vs ? ` · VS ${esc(form.qr.vs)}` : ""}${form.qr.dueDate ? ` · splatnost ${f.dateShort(form.qr.dueDate)}` : ""}</p>`
+          : form.qrState === "hledám" ? `<p class="msg qr muted">hledám QR platbu…</p>` : ""}
         <p class="target">doklad č. <b>${form.num}</b> · ${f.monthLabel(month)} / ${folder.toLowerCase()}<br>${names.map((n) => `<code>${esc(n)}</code>`).join(" ")}</p>
         <form id="f" novalidate>
           <div class="field"><label for="co">co</label><input id="co" name="co" value="${esc(form.co)}" placeholder="např. Shoptet předplatné" autocomplete="off" required></div>
@@ -247,7 +285,7 @@ async function viewNovy() {
     });
     if (form.katTouched) await store.learnCategory(rec.co, rec.kategorie);
     if (form.akceTouched && rec.akce) await store.learnAkce(rec.co, rec.akce);
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     state.pending = [];
     state.lastSaved = { rec, folder, back: pre?.back || null };
     state.prefill = null;
@@ -277,6 +315,7 @@ async function viewNovy() {
 
   await recompute();
   render();
+  scanQR();
 
   let timer;
   $view.oninput = (e) => {

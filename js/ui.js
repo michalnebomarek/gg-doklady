@@ -1,6 +1,7 @@
 // Sdílené pomocníky pro obrazovky.
 import * as f from "./format.js";
 import { DemoStore } from "./store.js";
+import { pdfPreview } from "./qr.js";
 
 export const store = new DemoStore();
 export const $view = document.getElementById("view");
@@ -52,6 +53,7 @@ export function toast(msg) {
 }
 
 export async function makeThumb(file) {
+  if (file.type === "application/pdf") return pdfPreview(file, 120);
   if (!file.type.startsWith("image/")) return null;
   try {
     const bmp = await createImageBitmap(file);
