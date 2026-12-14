@@ -1,58 +1,40 @@
-/* grupeto guys – design tokens (podle manuálu grafických standardů 1.1) */
-
-/* Písmo: PP Mori (až Michal dodá soubory do assets/fonts/, viz css/fonts.css),
-   do té doby zabalený Inter. Nic se nenačítá z internetu. */
+/* grupeto guys – design tokeny appky.
+   Minimalisticky: černá, bílá a šedé. Značkové barvy (žlutá, růžová, mint)
+   jen jako malý akcent: tečky, štítky, potvrzení. Nikdy jako barva textu na světlém. */
 
 :root {
-  /* barvy */
+  /* značka */
   --gg-yellow: #ffff00;
   --gg-pink:   #ff28c3;
   --gg-mint:   #55ffc8;
-  --gg-black:  #000000;
-  --gg-white:  #ffffff;
-  --gg-bg:     #ebebeb;
-  --gg-muted:  #5c5c5c;   /* sekundární text na světlém pozadí */
-  --gg-line:   #000000;
+
+  /* neutrální */
+  --c-text:    #111111;
+  --c-muted:   #6b6b6b;
+  --c-faint:   #9a9a9a;
+  --c-line:    #e6e6e6;
+  --c-surface: #ffffff;
+  --c-bg:      #f5f5f4;
+  --c-fill:    #ededec;   /* pole, neaktivní přepínače */
+  --c-black:   #111111;
 
   /* sémantika */
-  --gg-action:   var(--gg-yellow); /* hlavní akce */
-  --gg-expense:  var(--gg-pink);   /* výdaj, chyba, duplicita */
-  --gg-income:   var(--gg-mint);   /* příjem, úspěch */
-  --gg-pending:  var(--gg-yellow); /* nezkontrolováno */
-  --gg-on-color: var(--gg-black);  /* text na žluté/růžové/mint */
+  --c-karta:    var(--gg-pink);
+  --c-pokladna: var(--gg-mint);
+  --c-pending:  var(--gg-yellow);
 
   /* písmo */
-  --gg-font: "PP Mori", "Inter", system-ui, -apple-system, sans-serif;
-  --gg-w-semibold: 600;
-  --gg-w-black: 900;
+  --font: "PP Mori", "Inter", system-ui, -apple-system, sans-serif;
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 18px;
+  --fs-xl: 24px;
+  --fs-2xl: 32px;
 
-  --gg-fs-xs: 12px;
-  --gg-fs-sm: 14px;
-  --gg-fs-md: 16px;
-  --gg-fs-lg: 20px;
-  --gg-fs-xl: 28px;
-  --gg-fs-2xl: 40px;
-
-  /* tvary a rozestupy */
-  --gg-radius: 6px;
-  --gg-border: 2px solid var(--gg-line);
-  --gg-space-1: 4px;
-  --gg-space-2: 8px;
-  --gg-space-3: 12px;
-  --gg-space-4: 16px;
-  --gg-space-5: 24px;
-  --gg-space-6: 32px;
-  --gg-tap: 44px;          /* minimální dotyková plocha */
+  /* tvary */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --tap: 44px;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
 }
-
-body {
-  margin: 0;
-  background: var(--gg-bg);
-  color: var(--gg-black);
-  font-family: var(--gg-font);
-  font-weight: var(--gg-w-semibold);
-  -webkit-font-smoothing: antialiased;
-}
-
-h1, h2, h3, .gg-amount { font-weight: var(--gg-w-black); letter-spacing: -0.01em; }
-.gg-amount { font-variant-numeric: tabular-nums; }

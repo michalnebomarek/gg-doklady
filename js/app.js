@@ -24,29 +24,26 @@ function h(strings, ...vals) {
   return strings.reduce((out, s, i) => out + s + (i < vals.length ? vals[i] : ""), "");
 }
 
-function stripe(v = "v1") {
-  return `<img class="stripe" src="assets/pruhy/pruh-${v}.png" alt="">`;
-}
+const ICON = {
+  left: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
+  right: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`,
+  camera: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
+  upload: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+};
 
 function monthSwitch(month, base) {
   return h`<div class="month">
-    <a class="arrow" href="#/${base}/${f.shiftMonth(month, -1)}" aria-label="předchozí měsíc">‹</a>
     <h1>${f.monthLabel(month)}</h1>
-    <a class="arrow" href="#/${base}/${f.shiftMonth(month, 1)}" aria-label="další měsíc">›</a>
+    <a class="chev" href="#/${base}/${f.shiftMonth(month, -1)}" aria-label="předchozí měsíc">${ICON.left}</a>
+    <a class="chev" href="#/${base}/${f.shiftMonth(month, 1)}" aria-label="další měsíc">${ICON.right}</a>
   </div>`;
 }
 
-function uhradaTag(d) {
+function uhradaText(d) {
   return d.uhrada === "pokladna"
-    ? `<span class="tag inc">pokladna${d.platil ? " · " + esc(d.platil) : ""}</span>`
-    : `<span class="tag exp">karta</span>`;
-}
-
-function thumb(d) {
-  const file = (d.files || [])[0];
-  if (file?.thumb) return `<img class="thumb" src="${file.thumb}" alt="">`;
-  if (file) return `<div class="thumb ph">${esc(extensionOf(file.name, file.mime))}</div>`;
-  return `<div class="thumb ph none">?</div>`;
+    ? `<span class="dot pokladna"></span>pokladna${d.platil ? " · " + esc(d.platil) : ""}`
+    : `<span class="dot karta"></span>karta`;
 }
 
 function toast(msg) {
@@ -73,7 +70,7 @@ async function makeThumb(file) {
 }
 
 function suggestionLabel(reason) {
-  return reason ? ` <em class="sugg">navrženo</em>` : "";
+  return reason ? ` <span class="sugg">navrženo</span>` : "";
 }
 
 // ---------- obrazovky ----------
@@ -93,37 +90,38 @@ async function viewDoklady(month) {
   for (const d of list) byCat.set(d.kategorie || FALLBACK_CATEGORY, (byCat.get(d.kategorie || FALLBACK_CATEGORY) || 0) + Number(d.kolik));
 
   $view.innerHTML = h`
-    ${stripe("v1")}
     <main>
       ${monthSwitch(month, "doklady")}
-      <p class="sub">${f.plural(list.length, "doklad", "doklady", "dokladů")} · celkem <b class="gg-amount">${f.kc(t.celkem)}</b></p>
-      <div class="stats">
-        <div class="stat exp"><small>firemní karta</small><b>${f.kc(t.karta)}</b></div>
-        <div class="stat inc"><small>pokladna</small><b>${f.kc(t.pokladna)}</b></div>
+      <div class="summary">
+        <div class="total num">${f.kc(t.celkem)} <small>· ${f.plural(list.length, "doklad", "doklady", "dokladů")}</small></div>
+        <div class="split">
+          <span><span class="dot karta"></span>karta <b class="num">${f.kc(t.karta)}</b></span>
+          <span><span class="dot pokladna"></span>pokladna <b class="num">${f.kc(t.pokladna)}</b></span>
+        </div>
       </div>
-      ${gaps.length ? `<div class="note pend">v číslování chybí: ${gaps.join(", ")}</div>` : ""}
-      ${dupNums.length ? `<div class="note exp">stejné číslo má víc dokladů: ${dupNums.join(", ")}</div>` : ""}
-      <div class="chips" role="tablist">
-        ${[["vse", "vše"], ["karta", "karta"], ["pokladna", "pokladna"], ["bez", `bez souboru · ${noFile.length}`]]
-          .map(([k, l]) => `<button class="chip ${state.filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}
+      ${gaps.length ? `<p class="alert"><span class="dot pend"></span>v číslování chybí ${gaps.join(", ")}</p>` : ""}
+      ${dupNums.length ? `<p class="alert err"><span class="dot karta"></span>stejné číslo má víc dokladů: ${dupNums.join(", ")}</p>` : ""}
+      <div class="seg-filter" role="tablist">
+        ${[["vse", "vše"], ["karta", "karta"], ["pokladna", "pokladna"], ["bez", `bez souboru${noFile.length ? " · " + noFile.length : ""}`]]
+          .map(([k, l]) => `<button role="tab" aria-selected="${state.filter === k}" class="${state.filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}
       </div>
-      ${shown.length ? shown.map((d) => h`
-        <a class="doc" href="#/doklad/${esc(d.id)}">
-          ${thumb(d)}
-          <div class="t"><b>${d.num} · ${esc(d.co)}</b>
-            <small>${f.dateShort(d.kdy)} · ${esc(d.kategorie || "")}${d.akce ? " · " + esc(d.akce) : ""}</small><br>
-            ${uhradaTag(d)} ${(d.files || []).length ? "" : `<span class="tag pend">chybí soubor</span>`}
+      ${shown.length ? `<div class="list">${shown.map((d) => h`
+        <a class="row" href="#/doklad/${esc(d.id)}">
+          <span class="no">${d.num}</span>
+          <div class="t">
+            <div class="name">${esc(d.co)}</div>
+            <div class="meta">${f.dateShort(d.kdy)} · ${uhradaText(d)}${(d.files || []).length ? "" : ` <span class="pill warn">chybí soubor</span>`}</div>
           </div>
-          <div class="r"><b>${f.kc(d.kolik)}</b>${d.eur ? `<br><small>${f.eur(d.eur)}</small>` : ""}</div>
-        </a>`).join("")
-        : `<div class="empty">zatím tu nic není. vyfoť první účtenku a ať to máme z krku.</div>`}
-      ${list.length ? h`<details class="box"><summary>podle kategorií</summary>
-        <table class="sum">${[...byCat].sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="gg-amount">${f.kc(v)}</td></tr>`).join("")}</table>
+          <div class="r">${f.kc(d.kolik)}${d.eur ? `<small>${f.eur(d.eur)}</small>` : ""}</div>
+        </a>`).join("")}</div>`
+        : `<div class="empty">zatím tu nic není.<br>vyfoť první účtenku a ať to máme z krku.</div>`}
+      ${list.length ? h`<details class="card mt"><summary>podle kategorií</summary>
+        <table class="kvlist">${[...byCat].sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${f.kc(v)}</td></tr>`).join("")}</table>
       </details>` : ""}
     </main>
     <div class="cta">
-      <button class="btn" data-act="camera">vyfotit doklad</button>
-      <button class="btn sec" data-act="pick">nahrát soubor</button>
+      <button class="btn" data-act="camera">${ICON.camera}vyfotit doklad</button>
+      <button class="btn sec fit" data-act="pick" aria-label="nahrát soubor">${ICON.upload}soubor</button>
     </div>`;
 
   $view.onclick = (e) => {
@@ -176,35 +174,37 @@ async function viewNovy() {
     const folder = form.uhrada === "pokladna" ? "Pokladna" : "Karta";
     const names = files.map((x, i) => fileName(month, form.num, extensionOf(x.name, x.type), form.suffixes[i]));
     $view.innerHTML = h`
-      <div class="photo">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="pdf">${esc(extensionOf(files[0].name, files[0].type))}<small>${esc(files[0].name)}</small></div>` : `<div class="pdf">bez souboru</div>`}</div>
+      <main class="nopad-b">
+        <button type="button" class="back plain" data-act="cancel">${ICON.left}zpět</button>
+        <h1 class="title">nový doklad</h1>
+      </main>
+      <div class="preview">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="file"><b>${esc(extensionOf(files[0].name, files[0].type))}</b>${esc(files[0].name)}</div>` : `<div class="file">bez souboru</div>`}</div>
       <main>
-        <div class="ok">doklad č. <b>${form.num}</b> · uloží se do ${f.monthLabel(month)} / ${folder.toLowerCase()}<br><small>${names.map(esc).join("<br>")}</small></div>
+        <p class="target">doklad č. <b>${form.num}</b> · ${f.monthLabel(month)} / ${folder.toLowerCase()}<br>${names.map((n) => `<code>${esc(n)}</code>`).join(" ")}</p>
         <form id="f" novalidate>
           <div class="field"><label for="co">co</label><input id="co" name="co" value="${esc(form.co)}" placeholder="např. Shoptet předplatné" autocomplete="off" required></div>
           <div class="row2">
             <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" name="kolik" inputmode="decimal" value="${esc(form.kolik)}" placeholder="0,00" required></div>
-            <div class="field"><label for="eur">EUR</label><input id="eur" name="eur" inputmode="decimal" value="${esc(form.eur)}" placeholder="-"></div>
+            <div class="field"><label for="eur">EUR</label><input id="eur" name="eur" inputmode="decimal" value="${esc(form.eur)}" placeholder="nepovinné"></div>
           </div>
           <div class="row2">
             <div class="field"><label for="kdy">kdy</label><input id="kdy" name="kdy" type="date" value="${esc(form.kdy)}" required></div>
             <div class="field"><label for="num">č. dokladu</label><input id="num" name="num" type="number" min="1" inputmode="numeric" value="${form.num}"></div>
           </div>
           <div class="field"><span class="lbl">úhrada</span>
-            <div class="seg">
-              <button type="button" class="${form.uhrada === "karta" ? "on exp" : ""}" data-uhrada="karta">firemní karta</button>
-              <button type="button" class="${form.uhrada === "pokladna" ? "on inc" : ""}" data-uhrada="pokladna">pokladna</button>
+            <div class="choice">
+              <button type="button" class="${form.uhrada === "karta" ? "on" : ""}" data-uhrada="karta"><span class="dot karta"></span>firemní karta</button>
+              <button type="button" class="${form.uhrada === "pokladna" ? "on" : ""}" data-uhrada="pokladna"><span class="dot pokladna"></span>pokladna</button>
             </div>
           </div>
           ${form.uhrada === "pokladna" ? h`<div class="field"><span class="lbl">kdo platil ze svého</span>
-            <div class="seg wrap">${people.map((p) => `<button type="button" class="${form.platil === p ? "on inc" : ""}" data-platil="${esc(p)}">${esc(p)}</button>`).join("")}</div>
+            <div class="choice">${people.map((p) => `<button type="button" class="${form.platil === p ? "on" : ""}" data-platil="${esc(p)}">${esc(p)}</button>`).join("")}</div>
           </div>` : ""}
-          <div class="row2">
-            <div class="field"><label for="kategorie">kategorie${form.katTouched ? "" : suggestionLabel(form.katReason)}</label>
-              <select id="kategorie" name="kategorie">${cats.map((c) => `<option ${c.name === form.kategorie ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
-            <div class="field"><label for="akce">akce${form.akceTouched ? "" : suggestionLabel(form.akceReason)}</label>
-              <select id="akce" name="akce"><option value="">bez akce</option>${akce.map((a) => `<option ${a.name === form.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
-          </div>
-          <div class="field"><label for="pozn">poznámka</label><input id="pozn" name="pozn" value="${esc(form.pozn)}" autocomplete="off"></div>
+          <div class="field"><label for="kategorie">kategorie${form.katTouched ? "" : suggestionLabel(form.katReason)}</label>
+            <select id="kategorie" name="kategorie">${cats.map((c) => `<option ${c.name === form.kategorie ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+          <div class="field"><label for="akce">akce${form.akceTouched ? "" : suggestionLabel(form.akceReason)}</label>
+            <select id="akce" name="akce"><option value="">bez akce</option>${akce.map((a) => `<option ${a.name === form.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+          <div class="field"><label for="pozn">poznámka</label><input id="pozn" name="pozn" value="${esc(form.pozn)}" placeholder="nepovinné" autocomplete="off"></div>
           ${files.length > 1 ? h`<div class="field"><span class="lbl">další soubory ke stejnému dokladu (dovětek v názvu)</span>
             ${files.slice(1).map((x, i) => `<input class="suffix" data-i="${i + 1}" value="${esc(form.suffixes[i + 1])}" aria-label="dovětek pro ${esc(x.name)}">`).join("")}
           </div>` : ""}
@@ -212,8 +212,8 @@ async function viewNovy() {
         </form>
       </main>
       <div class="cta">
-        <button class="btn" data-act="save">${store.mode === "demo" ? "uložit (zkušebně)" : "uložit na disk"}</button>
-        <button class="btn sec" data-act="cancel">zrušit</button>
+        <button class="btn ghost" data-act="cancel">zrušit</button>
+        <button class="btn" data-act="save">${store.mode === "demo" ? "uložit (zkušebně)" : "uložit"}</button>
       </div>`;
   }
 
@@ -248,7 +248,7 @@ async function viewNovy() {
     if (!Number.isInteger(Number(form.num)) || Number(form.num) < 1) problems.push("číslo dokladu musí být celé číslo od 1");
     if (form.uhrada === "pokladna" && !form.platil) problems.push("vyber, kdo platil");
     if (problems.length) {
-      warn.innerHTML = `<div class="note exp">${problems.join("<br>")}</div>`;
+      warn.innerHTML = `<div class="msg err">${problems.join("<br>")}</div>`;
       warn.scrollIntoView({ block: "center" });
       return;
     }
@@ -258,7 +258,7 @@ async function viewNovy() {
       const dups = findDuplicates(await store.allDoklady(), { kolik, kdy: form.kdy });
       const numTaken = inMonth.some((d) => Number(d.num) === Number(form.num));
       if (dups.length || numTaken) {
-        warn.innerHTML = `<div class="note exp">${dups.length ? `pozor, stejná částka a den už je u dokladu ${dups.map((d) => `č. ${d.num} (${esc(d.co)})`).join(", ")}.<br>` : ""}${numTaken ? `číslo ${form.num} už v ${f.monthLabel(month)} je.<br>` : ""}když je to v pořádku, klepni na uložit ještě jednou.</div>`;
+        warn.innerHTML = `<div class="msg warn">${dups.length ? `pozor, stejná částka a den už je u dokladu ${dups.map((d) => `č. ${d.num} (${esc(d.co)})`).join(", ")}.<br>` : ""}${numTaken ? `číslo ${form.num} už v ${f.monthLabel(month)} je.<br>` : ""}když je to v pořádku, klepni na uložit ještě jednou.</div>`;
         warn.scrollIntoView({ block: "center" });
         form.confirmDup = true;
         return;
@@ -308,7 +308,7 @@ async function viewNovy() {
     if (b.dataset.uhrada) { readForm(); form.uhrada = b.dataset.uhrada; render(); }
     if (b.dataset.platil) { readForm(); form.platil = b.dataset.platil; render(); }
     if (b.dataset.act === "save") save();
-    if (b.dataset.act === "cancel") { state.pending = []; history.back(); }
+    if (b.dataset.act === "cancel") { state.pending = []; history.length > 1 ? history.back() : (location.hash = "#/"); }
   };
 }
 
@@ -318,15 +318,15 @@ function viewHotovo() {
   const { rec, folder } = s;
   $view.innerHTML = h`
     <main class="done">
-      <div class="big">uloženo</div>
-      <p>doklad č. <b>${rec.num}</b> · ${esc(rec.co)} · <b class="gg-amount">${f.kc(rec.kolik)}</b></p>
-      <p class="sub">${f.monthLabel(rec.month)} / ${folder.toLowerCase()}<br>${(rec.files || []).map((x) => esc(x.name)).join("<br>") || "bez souboru"}</p>
-      ${store.mode === "demo" ? `<div class="note pend">zkušební režim: nic se neposlalo na disk ani do tabulky, zůstalo to jen v tomhle telefonu.</div>` : ""}
+      <div class="check">${ICON.check}</div>
+      <h1>uloženo</h1>
+      <p><b>${rec.num} · ${esc(rec.co)}</b> · <b class="num">${f.kc(rec.kolik)}</b></p>
+      <p>${f.monthLabel(rec.month)} / ${folder.toLowerCase()}<br>${(rec.files || []).map((x) => esc(x.name)).join("<br>") || "bez souboru"}</p>
+      ${store.mode === "demo" ? `<div class="msg warn">zkušební režim: nic se neposlalo na disk ani do tabulky, zůstalo to jen v tomhle telefonu.</div>` : ""}
     </main>
-    ${stripe("v2")}
-    <div class="cta stack">
-      <button class="btn" data-act="camera">vyfotit další</button>
-      <a class="btn sec" href="#/doklady/${rec.month}">zpět na přehled</a>
+    <div class="cta">
+      <a class="btn sec" href="#/doklady/${rec.month}">hotovo</a>
+      <button class="btn" data-act="camera">${ICON.camera}další</button>
     </div>`;
   $view.onclick = null;
 }
@@ -337,23 +337,22 @@ async function viewDoklad(id) {
   const folder = d.uhrada === "pokladna" ? "Pokladna" : "Karta";
   $view.innerHTML = h`
     <main>
-      <p class="back"><a href="#/doklady/${d.month}">‹ ${f.monthLabel(d.month)}</a></p>
-      <h1 class="title">${d.num} · ${esc(d.co)}</h1>
-      <div class="kv">
-        <div><span>kolik</span><b class="gg-amount">${f.kc(d.kolik)}</b></div>
-        ${d.eur ? `<div><span>EUR</span><b class="gg-amount">${f.eur(d.eur)}</b></div>` : ""}
+      <a class="back" href="#/doklady/${d.month}">${ICON.left}${f.monthLabel(d.month)}</a>
+      <h1 class="title"><span class="muted">${d.num}</span> ${esc(d.co)}</h1>
+      <p class="big-amount num">${f.kc(d.kolik)}${d.eur ? `<small>${f.eur(d.eur)}</small>` : ""}</p>
+      <div class="facts">
         <div><span>kdy</span><b>${f.date(d.kdy)}</b></div>
-        <div><span>úhrada</span><b>${uhradaTag(d)}</b></div>
+        <div><span>úhrada</span><b>${uhradaText(d)}</b></div>
         <div><span>kategorie</span><b>${esc(d.kategorie || "")}</b></div>
         <div><span>akce</span><b>${esc(d.akce || "bez akce")}</b></div>
         ${d.pozn ? `<div><span>poznámka</span><b>${esc(d.pozn)}</b></div>` : ""}
       </div>
-      <h2>soubory · ${f.monthLabel(d.month)} / ${folder.toLowerCase()}</h2>
-      ${(d.files || []).length ? `<ul class="files">${d.files.map((x) => `<li>${x.thumb ? `<img src="${x.thumb}" alt="">` : ""}<span>${esc(x.name)}</span></li>`).join("")}</ul>`
-        : `<div class="note pend">k tomuhle dokladu zatím není soubor.</div>`}
-      <div class="field"><label for="sfx">dovětek pro další soubor (např. finální faktura)</label><input id="sfx" value="${(d.files || []).length ? "finální faktura" : ""}"></div>
+      <h2 class="section-h">soubory · ${f.monthLabel(d.month)} / ${folder.toLowerCase()}</h2>
+      ${(d.files || []).length ? `<ul class="files">${d.files.map((x) => `<li>${x.thumb ? `<img src="${x.thumb}" alt="">` : `<span class="ext">${esc(extensionOf(x.name, x.mime))}</span>`}<span>${esc(x.name)}</span></li>`).join("")}</ul>`
+        : `<p class="alert"><span class="dot pend"></span>k tomuhle dokladu zatím není soubor.</p>`}
+      <div class="field mt"><label for="sfx">dovětek pro další soubor</label><input id="sfx" value="${(d.files || []).length ? "finální faktura" : ""}" placeholder="např. finální faktura"></div>
     </main>
-    <div class="cta"><button class="btn sec" data-act="addfile">přidat soubor k dokladu</button></div>`;
+    <div class="cta"><button class="btn sec" data-act="addfile">${ICON.upload}přidat soubor k dokladu</button></div>`;
   $view.onclick = (e) => {
     if (e.target.closest("[data-act=addfile]")) {
       state.pendingFor = `soubor:${d.id}`;
@@ -380,16 +379,15 @@ async function viewPrijmy(month) {
   const list = await store.prijmy(month);
   const total = list.reduce((s, p) => s + Number(p.kolik), 0);
   $view.innerHTML = h`
-    ${stripe("v3")}
     <main>
       ${monthSwitch(month, "prijmy")}
-      <div class="stats one"><div class="stat inc"><small>příjmy za měsíc</small><b>${f.kc(total)}</b></div></div>
-      ${list.length ? list.map((p) => h`
-        <div class="doc">
-          <div class="t"><b>${esc(p.co)}</b><small>${f.dateShort(p.kdy)}${p.akce ? " · " + esc(p.akce) : ""}${p.pozn ? " · " + esc(p.pozn) : ""}</small><br>
-            <span class="tag inc">příjem</span> ${(p.files || []).map((x) => `<span class="tag">${esc(x.name)}</span>`).join(" ")}</div>
-          <div class="r"><b>${f.kc(p.kolik)}</b></div>
-        </div>`).join("") : `<div class="empty">tenhle měsíc zatím nic nepřišlo. nevadí, přijde.</div>`}
+      <div class="summary"><div class="total num">${f.kc(total)} <small>· příjmy</small></div></div>
+      ${list.length ? `<div class="list">${list.map((p) => h`
+        <div class="row">
+          <div class="t"><div class="name">${esc(p.co)}</div>
+            <div class="meta">${f.dateShort(p.kdy)}${p.akce ? " · " + esc(p.akce) : ""}${p.pozn ? " · " + esc(p.pozn) : ""}${(p.files || []).length ? " · " + p.files.map((x) => esc(x.name)).join(", ") : ""}</div></div>
+          <div class="r">${f.kc(p.kolik)}</div>
+        </div>`).join("")}</div>` : `<div class="empty">tenhle měsíc zatím nic nepřišlo.<br>nevadí, přijde.</div>`}
     </main>
     <div class="cta"><a class="btn" href="#/prijem/${month}">přidat příjem</a></div>`;
   $view.onclick = null;
@@ -401,7 +399,7 @@ async function viewPrijem(month) {
   let file = null;
   $view.innerHTML = h`
     <main>
-      <p class="back"><a href="#/prijmy/${month}">‹ příjmy</a></p>
+      <a class="back" href="#/prijmy/${month}">${ICON.left}příjmy</a>
       <h1 class="title">nový příjem</h1>
       <form id="pf" novalidate>
         <div class="field"><label for="co">za co</label><input id="co" placeholder="např. partnerství, tržby e-shop" autocomplete="off"></div>
@@ -412,7 +410,7 @@ async function viewPrijem(month) {
         <div class="field"><label for="akce">akce</label><select id="akce"><option value="">bez akce</option>${akce.map((a) => `<option>${esc(a.name)}</option>`).join("")}</select></div>
         <div class="field"><label for="pozn">poznámka</label><input id="pozn" autocomplete="off"></div>
         <div class="field"><span class="lbl">vydaná faktura nebo potvrzení (nepovinné)</span>
-          <button type="button" class="btn sec" data-act="pf-file">vybrat soubor</button><small id="pf-name" class="sub"></small></div>
+          <div class="hrow"><button type="button" class="btn sec small" data-act="pf-file">${ICON.upload}vybrat soubor</button><small id="pf-name" class="muted"></small></div></div>
         <div id="warn"></div>
       </form>
     </main>
@@ -431,7 +429,7 @@ async function viewPrijem(month) {
     const kolik = parseAmount(document.getElementById("kolik").value);
     const date = document.getElementById("kdy").value || f.today();
     if (!co || kolik == null || kolik <= 0) {
-      document.getElementById("warn").innerHTML = `<div class="note exp">vyplň, za co to je a kolik přišlo</div>`;
+      document.getElementById("warn").innerHTML = `<div class="msg err">vyplň, za co to je a kolik přišlo</div>`;
       return;
     }
     const m = monthOf(date);
@@ -448,17 +446,16 @@ async function viewVyrovnani() {
   const months = settlement(all);
   const totals = settlementTotals(all);
   $view.innerHTML = h`
-    ${stripe("v2")}
     <main>
       <h1 class="title">vyrovnání</h1>
-      <p class="sub">kdo kolik zaplatil ze svého (pokladna). tolik mu firma dluží, dokud se nevyrovnáte.</p>
-      ${totals.length ? h`<div class="stats">${totals.map((p) => `<div class="stat inc"><small>${esc(p.who)} celkem</small><b>${f.kc(p.total)}</b></div>`).join("")}</div>` : ""}
+      <p class="lead">kolik kdo zaplatil ze svého (pokladna). tolik mu firma dluží, dokud se nevyrovnáte.</p>
+      ${totals.length ? `<div class="people">${totals.map((p) => `<div class="person"><small>${esc(p.who)}</small><b>${f.kc(p.total)}</b></div>`).join("")}</div>` : ""}
       ${months.length ? months.map((m) => h`
-        <section class="box">
-          <h2><a href="#/doklady/${m.month}">${f.monthLabel(m.month)}</a> <span class="gg-amount">${f.kc(m.total)}</span></h2>
+        <section class="card settle">
+          <h2><a href="#/doklady/${m.month}">${f.monthLabel(m.month)}</a> <span class="num">${f.kc(m.total)}</span></h2>
           ${m.people.map((p) => h`<details>
-            <summary><span>${esc(p.who)} · ${f.plural(p.items.length, "doklad", "doklady", "dokladů")}</span><b class="gg-amount">${f.kc(p.total)}</b></summary>
-            <ul class="mini">${p.items.sort((a, b) => a.num - b.num).map((d) => `<li><a href="#/doklad/${esc(d.id)}">${d.num} · ${esc(d.co)}</a><span class="gg-amount">${f.kc(d.kolik)}</span></li>`).join("")}</ul>
+            <summary><span><span class="dot pokladna"></span>${esc(p.who)} <span class="muted">· ${f.plural(p.items.length, "doklad", "doklady", "dokladů")}</span></span><b>${f.kc(p.total)}</b></summary>
+            <ul>${p.items.sort((a, b) => a.num - b.num).map((d) => `<li><a href="#/doklad/${esc(d.id)}">${d.num} · ${esc(d.co)}</a><span class="num">${f.kc(d.kolik)}</span></li>`).join("")}</ul>
           </details>`).join("")}
         </section>`).join("") : `<div class="empty">nikdo zatím nic neplatil ze svého. krása.</div>`}
     </main>`;
@@ -470,32 +467,32 @@ async function viewNastaveni() {
   $view.innerHTML = h`
     <main>
       <h1 class="title">nastavení</h1>
-      <section class="box">
+      <section class="card">
         <h2>google disk a tabulka</h2>
         <p>appka teď běží ve <b>zkušebním režimu</b> s vymyšlenými daty. nic se nikam neposílá, všechno zůstává jen v tomhle telefonu.</p>
-        <p class="sub">napojení na tvůj Google Disk a tabulku přidáme v dalším kroku. provedu tě tím krok po kroku.</p>
+        <p class="muted">napojení na tvůj Google Disk a tabulku přidáme v dalším kroku. provedu tě tím krok po kroku.</p>
       </section>
-      <section class="box">
+      <section class="card">
         <h2>kdo může platit z pokladny</h2>
-        <p class="sub">jedno jméno na řádek</p>
+        <p class="muted">jedno jméno na řádek</p>
         <textarea id="people" rows="4">${esc(people.join("\n"))}</textarea>
-        <button class="btn sec" data-act="people">uložit jména</button>
+        <button class="btn sec small mt" data-act="people">uložit jména</button>
       </section>
-      <section class="box">
+      <section class="card">
         <h2>akce</h2>
-        <p>${akce.map((a) => `<span class="tag">${esc(a.name)}</span>`).join(" ")}</p>
-        <div class="row2"><input id="newakce" placeholder="nová akce, např. Vuelta" aria-label="nová akce"><button class="btn sec" data-act="akce">přidat</button></div>
+        <p class="hrow wrap">${akce.map((a) => `<span class="pill">${esc(a.name)}</span>`).join("")}</p>
+        <div class="hrow"><input id="newakce" placeholder="nová akce, např. Vuelta" aria-label="nová akce"><button class="btn sec small" data-act="akce">přidat</button></div>
       </section>
-      <section class="box">
+      <section class="card">
         <h2>kategorie a klíčová slova</h2>
-        <p class="sub">podle těchhle slov appka navrhuje kategorii. když kategorii při ukládání změníš, appka si to zapamatuje.</p>
-        <table class="sum">${cats.map((c) => `<tr><td><b>${esc(c.name)}</b></td><td class="kw">${esc((c.keywords || []).join(", "))}${(c.learned || []).length ? `<br><em>naučeno: ${esc(c.learned.join(", "))}</em>` : ""}</td></tr>`).join("")}</table>
+        <p class="muted">podle těchhle slov appka navrhuje kategorii. když kategorii při ukládání změníš, appka si to zapamatuje.</p>
+        <table class="kvlist">${cats.map((c) => `<tr><td>${esc(c.name)}</td><td class="kw">${esc((c.keywords || []).join(", "))}${(c.learned || []).length ? `<br><em>naučeno: ${esc(c.learned.join(", "))}</em>` : ""}</td></tr>`).join("")}</table>
       </section>
-      <section class="box">
+      <section class="card">
         <h2>zkušební data</h2>
-        <button class="btn sec" data-act="reset">vrátit zkušební data na začátek</button>
+        <button class="btn sec small" data-act="reset">vrátit zkušební data na začátek</button>
       </section>
-      <p class="sub center">gg doklady · verze <span id="ver"></span></p>
+      <p class="muted foot">gg doklady · verze <span id="ver"></span></p>
     </main>`;
   document.getElementById("ver").textContent = window.GG_VERSION || "";
   $view.onclick = async (e) => {

@@ -1,15 +1,16 @@
 // Service worker: appka funguje i bez signálu. Ukládá jen vlastní soubory appky,
 // žádná data dokladů. Při nové verzi změň VERSION (stejně jako v js/version.js).
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 const CACHE = `gg-doklady-${VERSION}`;
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
   "css/fonts.css", "css/tokens.css", "css/app.css",
   "js/version.js", "js/app.js", "js/format.js", "js/logic.js", "js/store.js", "js/defaults.js", "js/demo-data.js",
-  "assets/fonts/inter-latin-600-normal.woff2", "assets/fonts/inter-latin-900-normal.woff2",
-  "assets/fonts/inter-latin-ext-600-normal.woff2", "assets/fonts/inter-latin-ext-900-normal.woff2",
-  "assets/logo/wordmark-wht.png", "assets/logo/symbol-yellow.png",
-  "assets/pruhy/pruh-v1.png", "assets/pruhy/pruh-v2.png", "assets/pruhy/pruh-v3.png",
+  "assets/fonts/inter-latin-400-normal.woff2", "assets/fonts/inter-latin-500-normal.woff2",
+  "assets/fonts/inter-latin-600-normal.woff2", "assets/fonts/inter-latin-700-normal.woff2",
+  "assets/fonts/inter-latin-ext-400-normal.woff2", "assets/fonts/inter-latin-ext-500-normal.woff2",
+  "assets/fonts/inter-latin-ext-600-normal.woff2", "assets/fonts/inter-latin-ext-700-normal.woff2",
+  "assets/logo/wordmark-blk.png", "assets/logo/symbol-blk.png",
   "icons/icon-192.png", "icons/favicon-32.png",
 ];
 

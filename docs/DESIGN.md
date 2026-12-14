@@ -1,3 +1,5 @@
+> **Aktualizace 14. 12. 2026 (Michal):** appka má být **minimalistická a klidná**. Základ je bílá, světle šedá a černá, písmo v běžné a polotučné váze. Žlutá, růžová a mint jen jako malý akcent (tečka u karty/pokladny, potvrzení, štítek „navrženo“). Žádné pruhy, žádné silné rámečky, žádné barevné plochy. Kde se text níže s tímhle liší, platí tahle poznámka. Tokeny appky jsou v `css/tokens.css`; `ui-reference.html` je původní, už neplatný návrh.
+
 # Design – grupeto guys
 
 Zdroj pravdy: `brand/GG_manual_grafickych_standardu_1.1.pdf` (manuál grafických standardů 1.1, 6/2026, autor Šimon Marek). Tady je výtah pro aplikaci a k tomu pravidla pro UI, která z manuálu vycházejí.

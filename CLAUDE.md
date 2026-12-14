@@ -29,4 +29,4 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 ## Jak pracovat
 - Česky, tykej. Michal není technik: návody krok po kroku, bez žargonu.
 - Po každém kroku musí jít něco vyzkoušet na mobilu.
-- Design: docs/DESIGN.md (malá písmena, ploché barvy, 2px rámečky, karta = růžová, pokladna = mint).
+- Design: minimalisticky a klidně (Michalova zpětná vazba). Bílá / šedá / černá, značkové barvy jen jako malý akcent (tečka karta = růžová, pokladna = mint, žlutá = k řešení). Žádné pruhy, silné rámečky ani barevné plochy. Malá písmena v nadpisech a tlačítkách. Dlouhé popisy se musí vejít (zalomit / oříznout na 2 řádky). Viz poznámka nahoře v docs/DESIGN.md.
