@@ -8,10 +8,40 @@ export { showSheet };
 
 // ---------- kontrola měsíce ----------
 
+// Načtený, ale ještě neuložený výpis (uloží se až tlačítkem "uložit kontrolu").
+let draft = null;
+
+/** Měsíc, do kterého výpis patří (podle většiny plateb). */
+function statementMonth(st, fallback) {
+  const c = new Map();
+  for (const t of st.txs) if (t.date) c.set(t.date.slice(0, 7), (c.get(t.date.slice(0, 7)) || 0) + 1);
+  return [...c].sort((a, b) => b[1] - a[1])[0]?.[0] || fallback;
+}
+
+/** Platby kartou z uloženého výpisu, ke kterým zatím není doklad. */
+export async function pendingPayments(month) {
+  const st = await store.statement(month);
+  if (!st) return [];
+  const [resolved, doklady, prijmy, zapujcky] = await Promise.all([store.resolutions(), store.allDoklady(), store.allPrijmy(), store.zapujcky()]);
+  return reconcile(st.txs, { doklady, prijmy, zapujcky, resolved }).unmatchedTx.filter((t) => t.amount < 0);
+}
+
+/** Akce "jiné…" u platby bez dokladu. */
+export function otherPaymentActions(tx, after) {
+  showSheet([
+    { label: "výběr hotovosti z karty", act: async () => { await addVyber(Math.abs(tx.amount), tx.date, ""); after(); } },
+    { label: "poplatek banky (doklad je výpis)", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "poplatek banky" }); after(); } },
+    { label: "vrácení zápůjčky", act: () => (location.hash = "#/zapujcky") },
+    { label: "jiné, bez dokladu", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "bez dokladu" }); after(); } },
+  ]);
+}
+
 async function checkMonth(month) {
-  const [st, resolved, doklady, prijmy, zapujcky, uz] = await Promise.all([
+  const [saved, resolved, doklady, prijmy, zapujcky, uz] = await Promise.all([
     store.statement(month), store.resolutions(), store.allDoklady(), store.allPrijmy(), store.zapujcky(), store.uzaverka(month),
   ]);
+  const isDraft = draft?.month === month;
+  const st = isDraft ? draft.st : saved;
   const inMonth = doklady.filter((d) => d.month === month);
   const res = st ? reconcile(st.txs, { doklady, prijmy, zapujcky, resolved }, { from: `${month}-01`, to: `${month}-31` }) : null;
   const dateIssues = res ? res.matched.filter((m) => m.kind === "doklad" && m.dateDiff !== 0 && !resolved[m.tx.id]?.keepDate) : [];
@@ -19,7 +49,7 @@ async function checkMonth(month) {
   const noFile = inMonth.filter((d) => d.typ !== "vyber" && !(d.files || []).length);
   const gaps = numberGaps(inMonth);
   const open = res ? res.unmatchedTx.length + dateIssues.length + res.missingInBank.length : null;
-  return { st, res, resolved, inMonth, dateIssues, amountIssues, noFile, gaps, open, uz };
+  return { st, isDraft, res, resolved, inMonth, dateIssues, amountIssues, noFile, gaps, open, uz };
 }
 
 /** Řádek na přehledu měsíce: stav kontroly s výpisem. */
@@ -27,6 +57,7 @@ export async function kontrolaLine(month) {
   const c = await checkMonth(month);
   if (c.uz) return `<p class="alert"><span class="dot pokladna"></span><a href="#/kontrola/${month}">připraveno pro účetní ${f.dateShort(c.uz.kdy)}</a></p>`;
   if (!c.st) return `<p class="alert"><a class="link" href="#/kontrola/${month}">nahrát výpis z banky a zkontrolovat měsíc ›</a></p>`;
+  if (c.isDraft) return `<p class="alert"><span class="dot pend"></span><a class="link" href="#/kontrola/${month}">načtený výpis čeká na uložení ›</a></p>`;
   if (c.open) return `<p class="alert"><span class="dot pend"></span><a class="link" href="#/kontrola/${month}">kontrola s výpisem: ${f.plural(c.open, "věc", "věci", "věcí")} k vyřešení ›</a></p>`;
   return `<p class="alert"><span class="dot pokladna"></span><a class="link" href="#/kontrola/${month}">výpis sedí ›</a></p>`;
 }
@@ -56,8 +87,11 @@ export async function viewKontrola(month) {
 
       <section class="card">
         <h2>výpis z banky</h2>
-        ${c.st ? h`<p class="muted">${f.date(c.st.from)} – ${f.date(c.st.to)} · ${f.plural(c.st.txs.length, "platba", "platby", "plateb")} · ${c.res.matched.length} sedí</p>
-          <button class="btn sec small" data-act="upload">${ICON.upload}nahrát jiný výpis</button>`
+        ${c.isDraft ? h`<p class="muted">${f.date(c.st.from)} – ${f.date(c.st.to)} · ${f.plural(c.st.txs.length, "platba", "platby", "plateb")} · ${c.res.matched.length} sedí</p>
+          <div class="msg warn">výpis je načtený, ale ještě <b>není uložený</b>. projdi si to níž a dej uložit. platby bez dokladu pak uvidíš na přehledu měsíce a doklady k nim můžeš dofotit postupně.</div>
+          <div class="hrow wrap"><button class="btn small" data-act="save-st">uložit kontrolu</button><button class="btn ghost small" data-act="drop-st">zahodit</button></div>`
+        : c.st ? h`<p class="muted">${f.date(c.st.from)} – ${f.date(c.st.to)} · ${f.plural(c.st.txs.length, "platba", "platby", "plateb")} · ${c.res.matched.length} sedí · <span class="dot pokladna"></span>uloženo</p>
+          <button class="btn sec small" data-act="upload">${ICON.upload}nahrát nový výpis</button>`
         : h`<p class="muted">stáhni si z banky výpis za měsíc ve formátu <b>GPC</b> a nahraj ho sem. appka ho porovná s doklady a řekne ti, co chybí. výpis zůstává jen v telefonu.</p>
           <div class="hrow wrap"><button class="btn small" data-act="upload">${ICON.upload}nahrát výpis (.gpc)</button>
           ${store.mode === "demo" ? `<button class="btn sec small" data-act="demo">zkusit zkušební výpis</button>` : ""}</div>`}
@@ -110,6 +144,13 @@ export async function viewKontrola(month) {
       </section>
     </main>`;
 
+  function openDraft(st) {
+    const m = statementMonth(st, month);
+    draft = { month: m, st };
+    if (m !== month) { toast(`výpis je za ${f.monthLabel(m)}`); location.hash = `#/kontrola/${m}`; }
+    else viewKontrola(month);
+  }
+
   let confirmClose = false;
   $view.onclick = async (e) => {
     const b = e.target.closest("button");
@@ -120,15 +161,21 @@ export async function viewKontrola(month) {
       if (!file) return;
       const st = parseGPC(decodeStatement(await file.arrayBuffer()));
       if (!st.txs.length) return toast("v souboru nejsou žádné platby. je to opravdu GPC?");
-      await store.saveStatement(month, { ...st, fileName: file.name });
-      toast(`načteno ${f.plural(st.txs.length, "platba", "platby", "plateb")}`);
-      return viewKontrola(month);
+      return openDraft({ ...st, fileName: file.name });
     }
     if (act === "demo") {
       const st = parseGPC(demoGPC(month, await store.allDoklady(), await store.allPrijmy(), await store.zapujcky()));
-      await store.saveStatement(month, { ...st, fileName: "zkusebni.gpc" });
-      return viewKontrola(month);
+      return openDraft({ ...st, fileName: "zkusebni.gpc" });
     }
+    if (act === "save-st") {
+      await store.saveStatement(month, draft.st);
+      draft = null;
+      const n = (await pendingPayments(month)).length;
+      toast(n ? `uloženo. ${f.plural(n, "platba čeká", "platby čekají", "plateb čeká")} na doklad` : "uloženo, všechno sedí");
+      location.hash = `#/doklady/${month}`;
+      return;
+    }
+    if (act === "drop-st") { draft = null; return viewKontrola(month); }
     if (act === "close") {
       const blockers = (c.st ? 0 : 1) + issues.length + c.gaps.length + c.noFile.length;
       if (blockers && !confirmClose) {
@@ -175,11 +222,7 @@ export async function viewKontrola(month) {
         viewKontrola(month);
         break;
       case "more":
-        showSheet([
-          { label: "poplatek banky (doklad je výpis)", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "poplatek banky" }); viewKontrola(month); } },
-          { label: "vrácení zápůjčky", act: () => (location.hash = "#/zapujcky") },
-          { label: "jiné, bez dokladu", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "bez dokladu" }); viewKontrola(month); } },
-        ]);
+        otherPaymentActions(tx, () => viewKontrola(month));
         break;
     }
   };
@@ -244,13 +287,25 @@ export async function viewZapujcky() {
       ${per.size ? `<div class="people">${[...per.values()].map((p) => `<div class="person"><small>${esc(p.who)} · ještě vrátit</small><b>${f.kc(p.zbyva)}</b><small>půjčeno celkem ${f.kc(p.pujceno)}</small></div>`).join("")}</div>` : ""}
       ${list.length ? `<div class="list">${list.map((z) => {
         const rest = zbyva(z);
-        return h`<a class="row" href="#/zapujcka/${esc(z.id)}">
+        return h`<div class="row tap" data-open="${esc(z.id)}">
           <div class="t"><div class="name">${esc(z.who)}${z.pozn ? ` · ${esc(z.pozn)}` : ""}</div>
-            <div class="meta">${f.date(z.kdy)} · ${rest <= 0 ? `<span class="dot pokladna"></span>vráceno celé` : `zbývá vrátit ${f.kc(rest)}`}${(z.files || []).length ? "" : ` <span class="pill warn">chybí smlouva</span>`}</div></div>
-          <div class="r">${f.kc(z.kolik)}</div></a>`;
+            <div class="meta">${f.date(z.kdy)} · ${rest <= 0 ? `<span class="dot pokladna"></span>vráceno celé` : `zbývá vrátit ${f.kc(rest)}`}${(z.files || []).length ? "" : ` <span class="pill warn">chybí smlouva</span>`}</div>
+            ${rest > 0 ? `<div class="acts"><button class="chip" data-repaid="${esc(z.id)}">vráceno</button></div>` : ""}</div>
+          <div class="r">${f.kc(z.kolik)}</div></div>`;
       }).join("")}</div>` : `<div class="empty">žádné zápůjčky. firma žije z vlastního.</div>`}
     </main>
     <div class="cta"><a class="btn" href="#/zapujcka/nova">nová zápůjčka</a></div>`;
+  $view.onclick = async (e) => {
+    const r = e.target.closest("[data-repaid]");
+    if (r) {
+      const z = list.find((x) => x.id === r.dataset.repaid);
+      await store.addSplatka(z.id, { kolik: zbyva(z), kdy: f.today() });
+      toast(`${z.who}: vráceno ${f.kc(zbyva(z))} (dnes). datum jde změnit v detailu.`);
+      return viewZapujcky();
+    }
+    const row = e.target.closest("[data-open]");
+    if (row) location.hash = `#/zapujcka/${row.dataset.open}`;
+  };
 }
 
 function zapFileName(z, ext, suffix = "smlouva") {
@@ -268,11 +323,12 @@ export async function viewZapujckaNova() {
       <main>
         <a class="back" href="${pre?.back || "#/zapujcky"}">${ICON.left}zpět</a>
         <h1 class="title">nová zápůjčka</h1>
+        <p class="lead">stačí zapsat, kdo kolik půjčil. až firma peníze vrátí, klepneš u zápůjčky na „vráceno“.</p>
         <div class="field"><span class="lbl">kdo půjčil</span>
           <div class="choice">${people.map((p) => `<button type="button" class="${p === who ? "on" : ""}" data-who="${esc(p)}">${esc(p)}</button>`).join("")}</div></div>
         <div class="row2">
           <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" inputmode="decimal" placeholder="0,00" value="${pre?.kolik ? f.amountInput(pre.kolik) : ""}"></div>
-          <div class="field"><label for="kdy">kdy přišlo na účet</label><input id="kdy" type="date" value="${pre?.kdy || f.today()}"></div>
+          <div class="field"><label for="kdy">kdy přišly peníze firmě</label><input id="kdy" type="date" value="${pre?.kdy || f.today()}"></div>
         </div>
         <div class="field"><label for="pozn">na co (nepovinné)</label><input id="pozn" autocomplete="off" placeholder="např. výroba dresů"></div>
         <div class="field"><span class="lbl">smlouva o zápůjčce</span>
@@ -295,7 +351,7 @@ export async function viewZapujckaNova() {
       const z = await store.addZapujcka({ who, kolik, kdy: document.getElementById("kdy").value || f.today(), pozn: document.getElementById("pozn").value.trim(), files: [] });
       if (file) await store.addZapujckaFile(z.id, { name: zapFileName(z, extensionOf(file.name, file.type)), mime: file.type, size: file.size });
       toast("zápůjčka uložena");
-      location.hash = pre?.back || `#/zapujcka/${z.id}`;
+      location.hash = pre?.back || "#/zapujcky";
     }
   };
 }
@@ -321,7 +377,8 @@ export async function viewZapujcka(id) {
 
       <h2 class="section-h">vrácení</h2>
       ${(z.splatky || []).length ? `<div class="list">${z.splatky.map((s) => `<div class="row"><div class="t"><div class="name">${f.date(s.kdy)}</div></div><div class="r">${f.kc(s.kolik)}</div></div>`).join("")}</div>` : `<p class="muted">zatím nic nevráceno.</p>`}
-      ${rest > 0 ? h`<section class="card mt">
+      ${rest > 0 ? h`<div class="hrow wrap mt"><button class="btn small" data-act="all">vráceno celé (dnes)</button><button class="btn ghost small" data-act="partial">jen část nebo jiný den…</button></div>
+      <section class="card mt" id="partial" hidden>
         <h2>zapsat vrácení</h2>
         <div class="row2">
           <div class="field"><label for="skolik">kolik (Kč)</label><input id="skolik" inputmode="decimal" value="${f.amountInput(rest)}"></div>
@@ -340,6 +397,12 @@ export async function viewZapujcka(id) {
       toast("smlouva přidána");
       viewZapujcka(id);
     }
+    if (act === "all") {
+      await store.addSplatka(z.id, { kolik: rest, kdy: f.today() });
+      toast("zapsáno: vráceno celé");
+      return viewZapujcka(id);
+    }
+    if (act === "partial") { document.getElementById("partial").hidden = false; return; }
     if (act === "splatka") {
       const kolik = parseAmount(document.getElementById("skolik").value);
       if (!kolik || kolik <= 0) return;

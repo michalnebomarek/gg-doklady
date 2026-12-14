@@ -215,3 +215,7 @@ body.no-scroll { overflow: hidden; }
 .ed-bar .chip { background: transparent; color: #fff; border-color: #444; }
 .ed-bar .chip.on { background: #fff; color: #111; border-color: #fff; }
 .ed-bar .btn { margin-left: auto; background: #fff; color: #111; }
+.chip svg { width: 15px; height: 15px; vertical-align: -3px; margin-right: 4px; }
+.section-h .dot { margin-right: 6px; }
+.row.tap { cursor: pointer; }
+.row.tap:active { background: #fafafa; }

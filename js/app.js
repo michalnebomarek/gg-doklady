@@ -7,13 +7,14 @@ import {
 import { FALLBACK_CATEGORY } from "./defaults.js";
 import { findPaymentQR, pdfPreview } from "./qr.js";
 import { editPhoto, imagesToPdf } from "./photo.js";
-import { kontrolaLine, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky } from "./views-extra.js";
+import { kontrolaLine, otherPaymentActions, pendingPayments, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky } from "./views-extra.js";
 import { $view, ICON, NEW, esc, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
 
 // ---------- obrazovky ----------
 
 async function viewDoklady(month) {
   const list = await store.doklady(month);
+  const waiting = await pendingPayments(month);
   const t = monthTotals(list);
   const gaps = numberGaps(list);
   const dupNums = duplicateNumbers(list);
@@ -40,6 +41,16 @@ async function viewDoklady(month) {
       ${await kontrolaLine(month)}
       ${gaps.length ? `<p class="alert"><span class="dot pend"></span>v číslování chybí ${gaps.join(", ")}</p>` : ""}
       ${dupNums.length ? `<p class="alert err"><span class="dot karta"></span>stejné číslo má víc dokladů: ${dupNums.join(", ")}</p>` : ""}
+      ${waiting.length ? h`<h2 class="section-h"><span class="dot pend"></span>čeká na doklad · ${waiting.length}</h2>
+        <div class="list mb">${waiting.map((tx) => h`<div class="row">
+          <div class="t"><div class="name">${esc(tx.name || "platba kartou")}</div>
+            <div class="meta">${f.dateShort(tx.date)} · z výpisu z banky</div>
+            <div class="acts">
+              <button class="chip on" data-pay="${esc(tx.id)}" data-how="camera">${ICON.camera}vyfotit doklad</button>
+              <button class="chip" data-pay="${esc(tx.id)}" data-how="pick">soubor</button>
+              <button class="chip" data-pay="${esc(tx.id)}" data-how="other">jiné…</button>
+            </div></div>
+          <div class="r">${f.kc(Math.abs(tx.amount))}</div></div>`).join("")}</div>` : ""}
       <div class="seg-filter" role="tablist">
         ${[["vse", "vše"], ["karta", "karta"], ["pokladna", "pokladna"], ["bez", `bez souboru${noFile.length ? " · " + noFile.length : ""}`]]
           .map(([k, l]) => `<button role="tab" aria-selected="${state.filter === k}" class="${state.filter === k ? "on" : ""}" data-filter="${k}">${l}</button>`).join("")}
@@ -64,6 +75,16 @@ async function viewDoklady(month) {
     </div>`;
 
   $view.onclick = (e) => {
+    const pay = e.target.closest("[data-pay]");
+    if (pay) {
+      const tx = waiting.find((x) => x.id === pay.dataset.pay);
+      if (!tx) return;
+      if (pay.dataset.how === "other") return otherPaymentActions(tx, () => viewDoklady(month));
+      state.prefill = { co: tx.name, kolik: Math.abs(tx.amount), kdy: tx.date, vs: tx.vs, back: `#/doklady/${month}` };
+      state.pendingFor = "doklad";
+      document.getElementById(pay.dataset.how === "camera" ? "camera" : "pick").click();
+      return;
+    }
     if (e.target.closest("[data-act=more]")) {
       showSheet([
         { label: "nahrát soubor (pdf, fotka)", act: () => { state.pendingFor = "doklad"; document.getElementById("pick").click(); } },
@@ -674,8 +695,8 @@ cam.onchange = onFiles;
 pick.onchange = onFiles;
 document.addEventListener("click", (e) => {
   const act = e.target.closest("[data-act]")?.dataset.act;
-  if (act === "camera") { state.pendingFor = "doklad"; cam.click(); }
-  if (act === "pick") { state.pendingFor = "doklad"; pick.click(); }
+  if (act === "camera") { state.pendingFor = "doklad"; state.prefill = null; cam.click(); }
+  if (act === "pick") { state.pendingFor = "doklad"; state.prefill = null; pick.click(); }
 });
 
 window.addEventListener("hashchange", route);
