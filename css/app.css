@@ -181,3 +181,5 @@ input[type=date] { min-height: 48px; }
 .mt { margin-top: var(--sp-3); }
 .nopad-b { padding-bottom: 0; flex: 0 0 auto; }
 .foot { text-align: center; font-size: var(--fs-xs); }
+.add-new { margin-top: var(--sp-2); }
+.add-new .btn.ghost { min-width: var(--tap); padding: 0; font-size: 20px; }

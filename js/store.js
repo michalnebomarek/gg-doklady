@@ -104,11 +104,24 @@ export class DemoStore {
     this.save();
   }
 
+  /** Přidá akci, když ještě není. Vrací přesný název (existující nebo nový). */
   async addAkce(name) {
-    const n = String(name).trim();
-    if (!n || this.db.akce.some((a) => a.name.toLowerCase() === n.toLowerCase())) return;
-    this.db.akce.push({ name: n, keywords: [n.toLowerCase()], learned: [] });
+    return this._addTo(this.db.akce, name, true);
+  }
+
+  /** Přidá kategorii, když ještě není. Vrací přesný název. */
+  async addCategory(name) {
+    return this._addTo(this.db.categories, name, false);
+  }
+
+  _addTo(list, name, nameAsKeyword) {
+    const n = String(name || "").replace(/\s+/g, " ").trim();
+    if (!n) return null;
+    const found = list.find((a) => a.name.toLowerCase() === n.toLowerCase());
+    if (found) return found.name;
+    list.push({ name: n, keywords: nameAsKeyword ? [n.toLowerCase()] : [], learned: [] });
     this.save();
+    return n;
   }
 
   async people() {

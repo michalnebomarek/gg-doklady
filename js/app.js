@@ -69,6 +69,18 @@ async function makeThumb(file) {
   }
 }
 
+const NEW = "__nova__";
+
+function newItemRow(kind, placeholder) {
+  return `<div class="hrow add-new"><input id="new-${kind}" placeholder="${esc(placeholder)}" autocomplete="off" enterkeyhint="done">
+    <button type="button" class="btn small" data-act="new-${kind}">přidat</button>
+    <button type="button" class="btn ghost small" data-act="cancel-${kind}" aria-label="zrušit">×</button></div>`;
+}
+
+function focusNew(kind) {
+  document.getElementById(`new-${kind}`)?.focus();
+}
+
 function suggestionLabel(reason) {
   return reason ? ` <span class="sugg">navrženo</span>` : "";
 }
@@ -144,6 +156,7 @@ async function viewNovy() {
     co: "", kolik: "", eur: "", kdy: f.today(), uhrada: "karta", platil: people[0] || "", pozn: "",
     kategorie: FALLBACK_CATEGORY, katReason: null, katTouched: false,
     akce: "", akceReason: null, akceTouched: false,
+    addingKat: false, addingAkce: false,
     num: await store.nextNumber(monthOf(f.today())), numTouched: false,
     suffixes: files.map((_, i) => (i === 0 ? "" : `str ${i + 1}`)),
     confirmDup: false,
@@ -201,9 +214,11 @@ async function viewNovy() {
             <div class="choice">${people.map((p) => `<button type="button" class="${form.platil === p ? "on" : ""}" data-platil="${esc(p)}">${esc(p)}</button>`).join("")}</div>
           </div>` : ""}
           <div class="field"><label for="kategorie">kategorie${form.katTouched ? "" : suggestionLabel(form.katReason)}</label>
-            <select id="kategorie" name="kategorie">${cats.map((c) => `<option ${c.name === form.kategorie ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
+            <select id="kategorie" name="kategorie">${cats.map((c) => `<option ${c.name === form.kategorie ? "selected" : ""}>${esc(c.name)}</option>`).join("")}<option value="${NEW}">+ nová kategorie…</option></select>
+            ${form.addingKat ? newItemRow("kat", "název nové kategorie") : ""}</div>
           <div class="field"><label for="akce">akce${form.akceTouched ? "" : suggestionLabel(form.akceReason)}</label>
-            <select id="akce" name="akce"><option value="">bez akce</option>${akce.map((a) => `<option ${a.name === form.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+            <select id="akce" name="akce"><option value="">bez akce</option>${akce.map((a) => `<option ${a.name === form.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová akce…</option></select>
+            ${form.addingAkce ? newItemRow("akce", "např. Giro d’Italia 2027") : ""}</div>
           <div class="field"><label for="pozn">poznámka</label><input id="pozn" name="pozn" value="${esc(form.pozn)}" placeholder="nepovinné" autocomplete="off"></div>
           ${files.length > 1 ? h`<div class="field"><span class="lbl">další soubory ke stejnému dokladu (dovětek v názvu)</span>
             ${files.slice(1).map((x, i) => `<input class="suffix" data-i="${i + 1}" value="${esc(form.suffixes[i + 1])}" aria-label="dovětek pro ${esc(x.name)}">`).join("")}
@@ -284,6 +299,27 @@ async function viewNovy() {
     location.hash = "#/hotovo";
   }
 
+  async function addNew(kind) {
+    readForm();
+    const input = document.getElementById(`new-${kind}`);
+    if (kind === "kat") {
+      const name = await store.addCategory(input.value);
+      if (!name) return input.focus();
+      form.kategorie = name; form.katTouched = true; form.addingKat = false;
+      toast(`kategorie „${name}“ je připravená`);
+    } else {
+      const name = await store.addAkce(input.value);
+      if (!name) return input.focus();
+      form.akce = name; form.akceTouched = true; form.addingAkce = false;
+      toast(`akce „${name}“ je připravená`);
+    }
+    render();
+  }
+
+  $view.onkeydown = (e) => {
+    if (e.key === "Enter" && e.target.id?.startsWith("new-")) { e.preventDefault(); addNew(e.target.id.slice(4)); }
+  };
+
   await recompute();
   render();
 
@@ -297,8 +333,16 @@ async function viewNovy() {
   };
   $view.onchange = async (e) => {
     const id = e.target.id;
-    if (id === "kategorie") { form.kategorie = e.target.value; form.katTouched = true; readForm(); render(); }
-    if (id === "akce") { form.akce = e.target.value; form.akceTouched = true; readForm(); render(); }
+    if (id === "kategorie") {
+      readForm();
+      if (e.target.value === NEW) { form.addingKat = true; render(); focusNew("kat"); return; }
+      form.kategorie = e.target.value; form.katTouched = true; form.addingKat = false; render();
+    }
+    if (id === "akce") {
+      readForm();
+      if (e.target.value === NEW) { form.addingAkce = true; render(); focusNew("akce"); return; }
+      form.akce = e.target.value; form.akceTouched = true; form.addingAkce = false; render();
+    }
     if (id === "kdy") { readForm(); form.confirmDup = false; await recompute(); render(); }
     if (id === "kolik") form.confirmDup = false;
   };
@@ -308,6 +352,10 @@ async function viewNovy() {
     if (b.dataset.uhrada) { readForm(); form.uhrada = b.dataset.uhrada; render(); }
     if (b.dataset.platil) { readForm(); form.platil = b.dataset.platil; render(); }
     if (b.dataset.act === "save") save();
+    if (b.dataset.act === "new-kat") addNew("kat");
+    if (b.dataset.act === "new-akce") addNew("akce");
+    if (b.dataset.act === "cancel-kat") { readForm(); form.addingKat = false; render(); }
+    if (b.dataset.act === "cancel-akce") { readForm(); form.addingAkce = false; render(); }
     if (b.dataset.act === "cancel") { state.pending = []; history.length > 1 ? history.back() : (location.hash = "#/"); }
   };
 }
@@ -407,7 +455,8 @@ async function viewPrijem(month) {
           <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" inputmode="decimal" placeholder="0,00"></div>
           <div class="field"><label for="kdy">kdy přišlo</label><input id="kdy" type="date" value="${kdy}"></div>
         </div>
-        <div class="field"><label for="akce">akce</label><select id="akce"><option value="">bez akce</option>${akce.map((a) => `<option>${esc(a.name)}</option>`).join("")}</select></div>
+        <div class="field"><label for="akce">akce</label><select id="akce"><option value="">bez akce</option>${akce.map((a) => `<option>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová akce…</option></select>
+          <div id="pf-new" hidden>${newItemRow("akce", "např. Giro d’Italia 2027")}</div></div>
         <div class="field"><label for="pozn">poznámka</label><input id="pozn" autocomplete="off"></div>
         <div class="field"><span class="lbl">vydaná faktura nebo potvrzení (nepovinné)</span>
           <div class="hrow"><button type="button" class="btn sec small" data-act="pf-file">${ICON.upload}vybrat soubor</button><small id="pf-name" class="muted"></small></div></div>
@@ -421,9 +470,26 @@ async function viewPrijem(month) {
   picker.accept = "image/*,application/pdf";
   picker.onchange = () => { file = picker.files[0] || null; document.getElementById("pf-name").textContent = file ? file.name : ""; };
 
+  async function pfAddAkce() {
+    const name = await store.addAkce(document.getElementById("new-akce").value);
+    if (!name) return;
+    const sel = document.getElementById("akce");
+    if (![...sel.options].some((o) => o.value === name)) sel.add(new Option(name, name), sel.options[sel.options.length - 1]);
+    sel.value = name;
+    document.getElementById("pf-new").hidden = true;
+    toast(`akce „${name}“ je připravená`);
+  }
+  $view.onchange = (e) => {
+    if (e.target.id === "akce" && e.target.value === NEW) { document.getElementById("pf-new").hidden = false; focusNew("akce"); }
+  };
+  $view.onkeydown = (e) => {
+    if (e.key === "Enter" && e.target.id === "new-akce") { e.preventDefault(); pfAddAkce(); }
+  };
   $view.onclick = async (e) => {
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "pf-file") picker.click();
+    if (act === "new-akce") await pfAddAkce();
+    if (act === "cancel-akce") { document.getElementById("pf-new").hidden = true; document.getElementById("akce").value = ""; }
     if (act !== "pf-save") return;
     const co = document.getElementById("co").value.trim();
     const kolik = parseAmount(document.getElementById("kolik").value);
@@ -435,7 +501,7 @@ async function viewPrijem(month) {
     const m = monthOf(date);
     const num = (await store.prijmy(m)).length + 1;
     const files = file ? [{ name: incomeFileName(m, num, extensionOf(file.name, file.type)), mime: file.type, size: file.size }] : [];
-    await store.addPrijem({ co, kolik, kdy: date, akce: document.getElementById("akce").value || null, pozn: document.getElementById("pozn").value.trim(), files });
+    await store.addPrijem({ co, kolik, kdy: date, akce: [NEW, ""].includes(document.getElementById("akce").value) ? null : document.getElementById("akce").value, pozn: document.getElementById("pozn").value.trim(), files });
     toast("příjem uložen");
     location.hash = `#/prijmy/${m}`;
   };
@@ -511,6 +577,8 @@ async function route() {
   const valid = (m) => (/^\d{4}-\d{2}$/.test(m) ? m : cur);
   closeMenu();
   window.scrollTo(0, 0);
+  // každá obrazovka si nastaví vlastní obsluhu, staré se zahodí
+  $view.onclick = $view.oninput = $view.onchange = $view.onkeydown = null;
   document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page || "doklady")));
   switch (page) {
     case "novy": return viewNovy();
