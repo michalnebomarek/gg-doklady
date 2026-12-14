@@ -26,16 +26,16 @@ export function demoData() {
   const doklady = [
     doc(m1, 1, "Shoptet předplatné", 5750, 2, "karta", "e-shop"),
     doc(m1, 2, "Capcut předplatné", 699, 4, "karta", "admin"),
-    doc(m1, 3, "Nafta Orlen", 1840.5, 9, "pokladna", "cestovní náklady", { platil: "Kuba", akce: "Winter Season" }),
+    doc(m1, 3, "Nafta Orlen", 1840.5, 9, "pokladna", "cestovní náklady", { platil: "Martin", akce: "Winter Season" }),
     doc(m1, 4, "Ubytování Livigno", 7200, 11, "karta", "cestovní náklady", { akce: "Winter Season", eur: 288 }),
     doc(m1, 5, "Vzorky dresů", 3100, 15, "karta", "merch – vzorkování"),
-    doc(m1, 6, "Parkování Praha", 180, 20, "pokladna", "cestovní náklady", { platil: "Pepa" }),
+    doc(m1, 6, "Parkování Praha", 180, 20, "pokladna", "cestovní náklady", { platil: "Václav" }),
     doc(m1, 7, "Mikrofon Rode", 4290, 23, "karta", "vybavení studia a technika"),
     doc(m0, 1, "Shoptet předplatné", 5750, 1, "karta", "e-shop"),
     doc(m0, 2, "Claude předplatné", 453.9, 2, "karta", "admin", { eur: 18 }),
     doc(m0, 3, "Nákup rekvizit v Jysku", 1800, 3, "pokladna", "vybavení studia a technika", { platil: "Michal" }),
     doc(m0, 4, "Půjčení techniky", 1597, 5, "karta", "produkce", { noFile: true }),
-    doc(m0, 6, "Dálniční známka", 440, 6, "pokladna", "cestovní náklady", { platil: "Kuba" }),
+    doc(m0, 6, "Dálniční známka", 440, 6, "pokladna", "cestovní náklady", { platil: "Martin" }),
   ];
 
   const prijmy = [
@@ -44,5 +44,5 @@ export function demoData() {
     { id: "demo-p3", month: m0, num: 1, co: "YouTube výplata", kolik: 6210, kdy: d(m0, 3), akce: null, pozn: "", files: [] },
   ];
 
-  return { doklady, prijmy, people: ["Michal", "Kuba", "Pepa"] };
+  return { doklady, prijmy, people: ["Michal", "Martin", "Václav"] };
 }

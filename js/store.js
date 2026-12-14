@@ -6,7 +6,7 @@ import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { demoData } from "./demo-data.js";
 import { learn, monthOf, nextNumber } from "./logic.js";
 
-const KEY = "gg-doklady-demo-v1";
+const KEY = "gg-doklady-demo-v2";
 
 function load() {
   try {
