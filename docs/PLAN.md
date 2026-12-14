@@ -18,7 +18,7 @@ Každý krok končí verzí, kterou jde vyzkoušet v mobilu na https://michalneb
 - Načtení QR Platby z fotky i PDF (částka, VS).
 - Ořez a srovnání fotky (4 rohy), zvýraznění, víc fotek do jednoho PDF.
 
-## Krok 2 – napojení na Google
+## Krok 2 – napojení na Google (hotovo v appce, čeká na Michalův Google Cloud projekt)
 - Návod pro Michala: Google Cloud projekt, zapnout Drive, Sheets a Picker API, OAuth klient, testovací uživatel. Údaje Michal vloží v appce do Nastavení (ne do kódu).
 - Přihlášení Googlem přímo v prohlížeči, oprávnění jen k souborům, které appka vytvoří nebo které Michal sám vybere (`drive.file` + Google Picker).
 - Michal jednou vybere tabulku a složku Účetnictví. Appka si měsíční složku (s Karta a Pokladna) a měsíční list založí sama, když chybí.

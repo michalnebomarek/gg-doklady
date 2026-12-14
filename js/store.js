@@ -61,8 +61,9 @@ export class DemoStore {
 
   /** Uloží nový doklad. files: [{ name, mime, size, thumb }] (jen popis, obsah souboru zkušební režim neukládá). */
   async addDoklad(d) {
-    const month = monthOf(d.kdy);
-    const rec = { ...d, id: `local-${Date.now()}`, month };
+    const { blobs, ...data } = d; // obsah souborů zkušební režim neukládá
+    const month = monthOf(data.kdy);
+    const rec = { ...data, id: `local-${Date.now()}`, month };
     this.db.doklady.push(rec);
     this.save();
     return rec;
@@ -72,12 +73,14 @@ export class DemoStore {
   async addFile(id, file) {
     const d = this.db.doklady.find((x) => x.id === id);
     if (!d) throw new Error("doklad nenalezen");
-    d.files = [...(d.files || []), file];
+    const { blob, ...meta } = file;
+    d.files = [...(d.files || []), meta];
     this.save();
     return d;
   }
 
-  async addPrijem(p) {
+  async addPrijem(p0) {
+    const { blobs, ...p } = p0;
     const month = monthOf(p.kdy);
     const num = nextNumber(this.db.prijmy.filter((x) => x.month === month));
     const rec = { ...p, id: `local-p-${Date.now()}`, month, num };
@@ -184,7 +187,8 @@ export class DemoStore {
 
   async addZapujckaFile(id, file) {
     const z = (this.db.zapujcky || []).find((x) => x.id === id);
-    z.files = [...(z.files || []), file];
+    const { blob, ...meta } = file;
+    z.files = [...(z.files || []), meta];
     this.save();
     return z;
   }

@@ -46,7 +46,7 @@ async function checkMonth(month) {
   const res = st ? reconcile(st.txs, { doklady, prijmy, zapujcky, resolved }, { from: `${month}-01`, to: `${month}-31` }) : null;
   const dateIssues = res ? res.matched.filter((m) => m.kind === "doklad" && m.dateDiff !== 0 && !resolved[m.tx.id]?.keepDate) : [];
   const amountIssues = res ? res.matched.filter((m) => m.amountDiff && Math.abs(m.amountDiff) >= 0.01) : [];
-  const noFile = inMonth.filter((d) => d.typ !== "vyber" && !(d.files || []).length);
+  const noFile = inMonth.filter((d) => d.typ !== "vyber" && !d.fromSheet && !(d.files || []).length);
   const gaps = numberGaps(inMonth);
   const open = res ? res.unmatchedTx.length + dateIssues.length + res.missingInBank.length : null;
   return { st, isDraft, res, resolved, inMonth, dateIssues, amountIssues, noFile, gaps, open, uz };
@@ -349,7 +349,7 @@ export async function viewZapujckaNova() {
       const kolik = parseAmount(document.getElementById("kolik").value);
       if (!kolik || kolik <= 0 || !who) { document.getElementById("warn").innerHTML = `<div class="msg err">vyplň, kdo půjčil a kolik</div>`; return; }
       const z = await store.addZapujcka({ who, kolik, kdy: document.getElementById("kdy").value || f.today(), pozn: document.getElementById("pozn").value.trim(), files: [] });
-      if (file) await store.addZapujckaFile(z.id, { name: zapFileName(z, extensionOf(file.name, file.type)), mime: file.type, size: file.size });
+      if (file) await store.addZapujckaFile(z.id, { name: zapFileName(z, extensionOf(file.name, file.type)), mime: file.type, size: file.size, blob: file });
       toast("zápůjčka uložena");
       location.hash = pre?.back || "#/zapujcky";
     }
@@ -393,7 +393,7 @@ export async function viewZapujcka(id) {
       const file = await pickFile();
       if (!file) return;
       const n = (z.files || []).length;
-      await store.addZapujckaFile(z.id, { name: zapFileName(z, extensionOf(file.name, file.type), n ? `smlouva ${n + 1}` : "smlouva"), mime: file.type, size: file.size });
+      await store.addZapujckaFile(z.id, { name: zapFileName(z, extensionOf(file.name, file.type), n ? `smlouva ${n + 1}` : "smlouva"), mime: file.type, size: file.size, blob: file });
       toast("smlouva přidána");
       viewZapujcka(id);
     }

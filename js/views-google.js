@@ -1,0 +1,167 @@
+// Nastavení napojení na Google a start appky v režimu Google.
+import * as G from "./google.js";
+import { GoogleStore } from "./store-google.js";
+import { monthOf } from "./logic.js";
+import { monthLabel, sheetName, today } from "./format.js";
+import { $view, esc, h, setStore, showSheet, store, toast } from "./ui.js";
+
+/** Sekce "google" v nastavení. Vrací HTML; obsluhu řeší handleGoogleClick. */
+export function googleSection() {
+  const cfg = G.loadConfig();
+  if (G.isConnected(cfg) && store.mode === "google") {
+    return h`<section class="card" id="g">
+      <h2>google disk a tabulka</h2>
+      <p><span class="dot pokladna"></span>připojeno</p>
+      <div class="facts flat">
+        <div><span>tabulka</span><b>${esc(cfg.sheetName || "")}</b></div>
+        <div><span>složka</span><b>${esc(cfg.rootFolderName || "")}</b></div>
+      </div>
+      <div class="hrow wrap mt">
+        <button class="btn sec small" data-g="sheet">jiná tabulka</button>
+        <button class="btn sec small" data-g="folder">jiná složka</button>
+        <button class="btn sec small" data-g="attach">připojit složky měsíce</button>
+        <button class="btn ghost small" data-g="disconnect">odpojit</button>
+      </div>
+      <p class="muted mt small">„připojit složky měsíce“ použij, když už složka měsíce s Karta a Pokladna na disku je (založil jsi ji ručně). jinak si ji appka založí sama.</p>
+    </section>`;
+  }
+  return h`<section class="card" id="g">
+    <h2>google disk a tabulka</h2>
+    <p>appka teď běží ve <b>zkušebním režimu</b> s vymyšlenými daty. nic se nikam neposílá.</p>
+    <p class="muted">pro napojení vyplň tři údaje z Google Cloud (podle návodu). zůstanou jen v tomhle prohlížeči.</p>
+    <div class="field"><label for="g-client">Client ID</label><input id="g-client" value="${esc(cfg.clientId || "")}" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="g-key">API klíč</label><input id="g-key" value="${esc(cfg.apiKey || "")}" placeholder="AIza…" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="g-app">číslo projektu</label><input id="g-app" value="${esc(cfg.appId || "")}" inputmode="numeric" autocomplete="off"></div>
+    ${cfg.sheetId ? `<p class="small"><span class="dot pokladna"></span>tabulka: ${esc(cfg.sheetName)}</p>` : ""}
+    ${cfg.rootFolderId ? `<p class="small"><span class="dot pokladna"></span>složka: ${esc(cfg.rootFolderName)}</p>` : ""}
+    <div id="g-msg"></div>
+    <button class="btn small" data-g="connect">${cfg.sheetId && cfg.rootFolderId ? "přepnout na google" : "přihlásit se googlem a vybrat tabulku"}</button>
+  </section>`;
+}
+
+function msg(text, kind = "err") {
+  const el = document.getElementById("g-msg");
+  if (el) el.innerHTML = `<div class="msg ${kind}">${esc(text)}</div>`;
+  else toast(text);
+}
+
+export async function handleGoogleClick(e, rerender) {
+  const b = e.target.closest("[data-g]");
+  if (!b) return false;
+  const act = b.dataset.g;
+  try {
+    if (act === "connect") {
+      const clientId = document.getElementById("g-client").value.trim();
+      const apiKey = document.getElementById("g-key").value.trim();
+      const appId = document.getElementById("g-app").value.trim();
+      if (!/\.apps\.googleusercontent\.com$/.test(clientId)) return msg("Client ID má končit na .apps.googleusercontent.com"), true;
+      if (!apiKey || !/^\d+$/.test(appId)) return msg("vyplň API klíč a číslo projektu (jen číslice)"), true;
+      G.saveConfig({ clientId, apiKey, appId });
+      b.textContent = "přihlašuju…";
+      await G.getToken(true);
+      let cfg = G.loadConfig();
+      if (!cfg.sheetId) {
+        const [s] = await G.pick("sheet", "vyber účetní tabulku (poprvé tu TEST kopii)");
+        if (!s) return rerender(), true;
+        cfg = G.saveConfig({ sheetId: s.id, sheetName: s.name });
+      }
+      if (!cfg.rootFolderId) {
+        const [f] = await G.pick("folder", "vyber složku Účetnictví (poprvé tu TEST složku)");
+        if (!f) return rerender(), true;
+        cfg = G.saveConfig({ rootFolderId: f.id, rootFolderName: f.name });
+      }
+      await startGoogle();
+      toast("připojeno ke googlu");
+      location.hash = "#/";
+      return true;
+    }
+    if (act === "sheet") {
+      const [s] = await G.pick("sheet", "vyber účetní tabulku");
+      if (s) { G.saveConfig({ sheetId: s.id, sheetName: s.name }); await startGoogle(); rerender(); }
+    }
+    if (act === "folder") {
+      const [f] = await G.pick("folder", "vyber složku Účetnictví");
+      if (f) { G.saveConfig({ rootFolderId: f.id, rootFolderName: f.name }); await startGoogle(); rerender(); }
+    }
+    if (act === "attach") {
+      const month = monthOf(today());
+      const picked = await G.pick("folders", `vyber složky Karta a Pokladna pro ${monthLabel(month)}`);
+      if (picked.length) { await store.attachMonthFolders(month, picked); toast(`složky pro ${monthLabel(month)} připojené`); }
+    }
+    if (act === "disconnect") {
+      G.signOut();
+      G.saveConfig({ sheetId: null, sheetName: null, rootFolderId: null, rootFolderName: null });
+      location.reload();
+    }
+  } catch (err) {
+    msg(err.message);
+  }
+  return true;
+}
+
+let started = null;
+
+/** Přepne appku na Google (načte deník a seznamy z tabulky). */
+export async function startGoogle() {
+  const s = new GoogleStore();
+  await s.init();
+  setStore(s);
+  document.body.classList.add("google");
+  started = true;
+  return s;
+}
+
+/** Obrazovka při startu, když je appka napojená, ale ještě nepřihlášená v tomhle sezení. */
+export function viewConnect(next) {
+  const cfg = G.loadConfig();
+  $view.innerHTML = h`
+    <main class="done">
+      <h1>ahoj</h1>
+      <p>appka je napojená na tabulku <b>${esc(cfg.sheetName || "")}</b>.<br>pro pokračování se přihlas.</p>
+      <div id="g-msg"></div>
+    </main>
+    <div class="cta col">
+      <button class="btn" data-act="g-login">přihlásit se googlem</button>
+      <button class="btn ghost" data-act="g-demo">pokračovat ve zkušebním režimu</button>
+    </div>`;
+  $view.onclick = async (e) => {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "g-login") {
+      e.target.textContent = "načítám tabulku…";
+      try {
+        await G.getToken(true);
+        await startGoogle();
+        next();
+      } catch (err) {
+        msg(err.message);
+        e.target.textContent = "zkusit znovu";
+      }
+    }
+    if (act === "g-demo") { started = false; next(); }
+  };
+}
+
+export const googleStarted = () => started;
+
+/**
+ * Appka zatím nezná složku měsíce: založit novou, nebo připojit existující (Karta + Pokladna)?
+ * Vrací true, když je hotovo.
+ */
+export function chooseMonthFolders(month) {
+  return new Promise((resolve) => {
+    showSheet([
+      { label: `založit novou složku „${sheetName(month)}“ s Karta a Pokladna`, act: async () => {
+        try { await store.ensureMonthFolders(month); resolve(true); } catch (err) { toast(err.message); resolve(false); }
+      } },
+      { label: "složka už na disku je: vybrat Karta a Pokladna", act: async () => {
+        try {
+          const picked = await G.pick("folders", `${monthLabel(month)}: vyber složky Karta a Pokladna (obě)`);
+          if (!picked.length) return resolve(false);
+          await store.attachMonthFolders(month, picked);
+          resolve(true);
+        } catch (err) { toast(err.message); resolve(false); }
+      } },
+      { label: "zatím neukládat", act: () => resolve(false) },
+    ]);
+  });
+}

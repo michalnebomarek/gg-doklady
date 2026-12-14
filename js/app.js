@@ -8,7 +8,9 @@ import { FALLBACK_CATEGORY } from "./defaults.js";
 import { findPaymentQR, pdfPreview } from "./qr.js";
 import { editPhoto, imagesToPdf } from "./photo.js";
 import { kontrolaLine, otherPaymentActions, pendingPayments, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky } from "./views-extra.js";
-import { $view, ICON, NEW, esc, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
+import { chooseMonthFolders, googleSection, googleStarted, handleGoogleClick, viewConnect } from "./views-google.js";
+import { isConnected } from "./google.js";
+import { $view, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
 
 // ---------- obrazovky ----------
 
@@ -18,7 +20,7 @@ async function viewDoklady(month) {
   const t = monthTotals(list);
   const gaps = numberGaps(list);
   const dupNums = duplicateNumbers(list);
-  const needsFile = (d) => d.typ !== "vyber" && !(d.files || []).length;
+  const needsFile = (d) => d.typ !== "vyber" && !d.fromSheet && !(d.files || []).length;
   const noFile = list.filter(needsFile);
   const shown = list.filter((d) =>
     state.filter === "karta" ? d.uhrada !== "pokladna"
@@ -314,11 +316,13 @@ async function viewNovy() {
       }
     }
     const folder = form.uhrada === "pokladna" ? "Pokladna" : "Karta";
+    if (store.hasMonthFolders && !store.hasMonthFolders(month) && !(await chooseMonthFolders(month))) return;
     let saveFiles = files;
     if (mergeable() && form.merge) {
       document.querySelector("[data-act=save]").textContent = "spojuju fotky…";
       saveFiles = [await imagesToPdf(files, fileName(month, form.num, "pdf"))];
     }
+    document.querySelector("[data-act=save]").textContent = store.mode === "demo" ? "ukládám…" : "nahrávám na disk…";
     const fileRecs = await Promise.all(saveFiles.map(async (x, i) => ({
       name: fileName(month, form.num, extensionOf(x.name, x.type), form.suffixes[i]),
       mime: x.type,
@@ -329,7 +333,14 @@ async function viewNovy() {
       num: Number(form.num), co: form.co.trim(), kolik, eur: eurVal, kdy: form.kdy,
       uhrada: form.uhrada, platil: form.uhrada === "pokladna" ? form.platil : null,
       pozn: form.pozn.trim(), kategorie: form.kategorie, akce: form.akce || null, files: fileRecs, vs: form.vs || null,
+      blobs: saveFiles,
+    }).catch((err) => {
+      warn.innerHTML = `<div class="msg err">uložení se nepovedlo: ${esc(err.message)}</div>`;
+      document.querySelector("[data-act=save]").textContent = "zkusit znovu";
+      return null;
     });
+    if (!rec) return;
+    showWarnings();
     if (form.katTouched) await store.learnCategory(rec.co, rec.kategorie);
     if (form.akceTouched && rec.akce) await store.learnAkce(rec.co, rec.akce);
     if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
@@ -466,7 +477,12 @@ async function addFileTo(id, file) {
   let name = fileName(d.month, d.num, ext, suffix);
   // nikdy nepřepisujeme: když název existuje, přidáme číslo
   for (let i = 2; taken.has(name); i++) name = fileName(d.month, d.num, ext, `${suffix || "soubor"} ${i}`);
-  await store.addFile(id, { name, mime: file.type, size: file.size, thumb: await makeThumb(file) });
+  try {
+    await store.addFile(id, { name, mime: file.type, size: file.size, thumb: await makeThumb(file), blob: file });
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
   toast(`přidáno: ${name}`);
   viewDoklad(id);
 }
@@ -551,7 +567,8 @@ async function viewPrijem(month) {
     const m = monthOf(date);
     const num = (await store.prijmy(m)).length + 1;
     const files = file ? [{ name: incomeFileName(m, num, extensionOf(file.name, file.type)), mime: file.type, size: file.size }] : [];
-    await store.addPrijem({ co, kolik, kdy: date, akce: [NEW, ""].includes(document.getElementById("akce").value) ? null : document.getElementById("akce").value, pozn: document.getElementById("pozn").value.trim(), files });
+    e.target.closest("[data-act]").textContent = "ukládám…";
+    await store.addPrijem({ blobs: file ? [file] : [], co, kolik, kdy: date, akce: [NEW, ""].includes(document.getElementById("akce").value) ? null : document.getElementById("akce").value, pozn: document.getElementById("pozn").value.trim(), files });
     toast("příjem uložen");
     location.hash = pre?.back || `#/prijmy/${m}`;
   };
@@ -600,11 +617,7 @@ async function viewNastaveni() {
   $view.innerHTML = h`
     <main>
       <h1 class="title">nastavení</h1>
-      <section class="card">
-        <h2>google disk a tabulka</h2>
-        <p>appka teď běží ve <b>zkušebním režimu</b> s vymyšlenými daty. nic se nikam neposílá, všechno zůstává jen v tomhle telefonu.</p>
-        <p class="muted">napojení na tvůj Google Disk a tabulku přidáme v dalším kroku. provedu tě tím krok po kroku.</p>
-      </section>
+      ${googleSection()}
       <section class="card">
         <h2>kdo může platit z pokladny</h2>
         <p class="muted">jedno jméno na řádek</p>
@@ -622,13 +635,14 @@ async function viewNastaveni() {
         <table class="kvlist">${cats.map((c) => `<tr><td>${esc(c.name)}</td><td class="kw">${esc((c.keywords || []).join(", "))}${(c.learned || []).length ? `<br><em>naučeno: ${esc(c.learned.join(", "))}</em>` : ""}</td></tr>`).join("")}</table>
       </section>
       <section class="card">
-        <h2>zkušební data</h2>
+        <h2>${store.mode === "demo" ? "zkušební data" : "zkušební data (v režimu google se nepoužívají)"}</h2>
         <button class="btn sec small" data-act="reset">vrátit zkušební data na začátek</button>
       </section>
       <p class="muted foot">gg doklady · verze <span id="ver"></span></p>
     </main>`;
   document.getElementById("ver").textContent = window.GG_VERSION || "";
   $view.onclick = async (e) => {
+    if (await handleGoogleClick(e, viewNastaveni)) return;
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "people") { await store.setPeople(document.getElementById("people").value.split("\n")); toast("jména uložena"); }
     if (act === "akce") { await store.addAkce(document.getElementById("newakce").value); viewNastaveni(); }
@@ -699,8 +713,12 @@ document.addEventListener("click", (e) => {
   if (act === "pick") { state.pendingFor = "doklad"; state.prefill = null; pick.click(); }
 });
 
-window.addEventListener("hashchange", route);
-route();
+window.addEventListener("hashchange", () => (googleStarted() === null && isConnected() ? null : route()));
+if (isConnected()) {
+  document.body.classList.add("google");
+  viewConnect(() => { document.body.classList.toggle("google", store.mode === "google"); route(); });
+}
+else route();
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   navigator.serviceWorker.register("sw.js");

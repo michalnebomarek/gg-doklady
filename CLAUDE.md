@@ -3,10 +3,10 @@
 Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmailu na Google Disk a zapisuje je do účetní tabulky v Google Sheets pro MMTV Cycling s.r.o. (grupeto guys). Uživatel appky je jen Michal.
 
 ## Bezpečnost – závazné, nepřekračovat
-- Data smí proudit **jen mezi zařízením uživatele a jeho Google Diskem / Sheets**. Žádný backend, žádné externí API (ani AI/OCR, ani Claude API), žádná analytika, žádné CDN ani externí fonty za běhu. `index.html` má CSP `default-src 'self'`; Google domény se do ní přidají až s napojením na Google a nic jiného.
+- Data smí proudit **jen mezi zařízením uživatele a jeho Google Diskem / Sheets**. Žádný backend, žádné externí API (ani AI/OCR, ani Claude API), žádná analytika, žádné CDN ani externí fonty za běhu. `index.html` má CSP, která kromě vlastních souborů povoluje jen domény Googlu (přihlášení, Picker, Drive, Sheets). Nic dalšího tam nepřidávej.
 - **Claude nečte skutečná data** (doklady, tabulku, Disk). Jen vymyšlená testovací data.
 - **Repozitář je veřejný.** Žádné Client ID, API klíče, tokeny ani ID složek v kódu. Michal je vyplní v appce (Nastavení), uloží se jen v jeho prohlížeči.
-- Nic na Disku nemaž ani nepřepisuj. Appka jen přidává (soubory i řádky).
+- Nic na Disku nemaž ani nepřepisuj. Appka jen přidává (soubory i řádky). Výjimky (odsouhlasené): prostý součet `Celkem` v měsíčním listu, datum platby po potvrzené opravě podle výpisu (Michal o to požádal), číslo dokladu se stane proklikem po dodatečném přidání souboru, a list `Přehled`, který appka celý generuje.
 - Když něco z toho nejde dodržet, zastav se a zeptej se.
 
 ## Rozhodnutí (přebíjí docs/ZADANI.md)
@@ -22,7 +22,10 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 ## Struktura
 - `index.html`, `css/`, `js/` – appka bez build kroku (ES moduly).
 - `js/logic.js` – čistá logika (číslování, názvy, návrhy kategorií, vyrovnání), testy v `tests/` (`npm test`).
-- `js/store.js` – úložiště; teď `DemoStore` (localStorage, vymyšlená data). Google úložiště musí mít stejné rozhraní.
+- `js/store.js` – `DemoStore` (localStorage, vymyšlená data). `js/store-google.js` – `GoogleStore` se stejným rozhraním.
+- `js/google.js` – přihlášení (GIS token, scope jen `drive.file`), Picker, Drive a Sheets API. `js/sheet-logic.js` – měsíční list (testy).
+- Google: deník appky je skrytý list `_appka` (jen se přidává, při startu se z něj složí stav). Listy appky: Kategorie, Akce, Příjmy, Zápůjčky, Pokladna, Přehled. Vzorce píšou oddělovač podle locale tabulky (cs = `;`).
+- `js/bank.js` – výpis GPC a párování. `js/qr.js` – QR Platba (jsQR, PDF.js ve `vendor/`). `js/photo.js` – ořez a PDF z fotek.
 - `sw.js` – offline cache jen souborů appky. Při vydání zvedni verzi v `sw.js` i `js/version.js`.
 - `docs/` – původní zadání (ZADANI.md, DESIGN.md, ui-reference.html) a plán (PLAN.md).
 

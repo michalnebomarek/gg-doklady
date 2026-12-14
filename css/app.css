@@ -219,3 +219,5 @@ body.no-scroll { overflow: hidden; }
 .section-h .dot { margin-right: 6px; }
 .row.tap { cursor: pointer; }
 .row.tap:active { background: #fafafa; }
+.google .top .mode { display: none; }
+.facts.flat { padding: 0; background: none; }

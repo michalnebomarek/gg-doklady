@@ -3,7 +3,10 @@ import * as f from "./format.js";
 import { DemoStore } from "./store.js";
 import { pdfPreview } from "./qr.js";
 
-export const store = new DemoStore();
+export let store = new DemoStore();
+export function setStore(s) {
+  store = s;
+}
 export const $view = document.getElementById("view");
 export const esc = f.esc;
 
@@ -109,4 +112,15 @@ export function pickFile(accept = "image/*,application/pdf") {
     i.onchange = () => resolve(i.files[0] || null);
     i.click();
   });
+}
+
+/** Upozornění z úložiště (např. nestandardní součet v tabulce). */
+export function showWarnings() {
+  const w = store.warnings;
+  if (!w?.length) return;
+  const el = document.getElementById("toast");
+  el.textContent = w.join(" · ");
+  el.hidden = false;
+  setTimeout(() => (el.hidden = true), 8000);
+  store.warnings = [];
 }
