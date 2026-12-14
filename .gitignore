@@ -1,0 +1,8 @@
+# Nikdy do gitu: přihlašovací údaje, tokeny, ID skutečných složek, skutečné doklady
+config.local.js
+*.local.*
+.env*
+secrets/
+doklady/
+node_modules/
+.DS_Store

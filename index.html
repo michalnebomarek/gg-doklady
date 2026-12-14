@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="referrer" content="no-referrer">
+<!-- Appka smí mluvit jen sama se sebou (a později přímo s Googlem). Nic jiného se nenačte. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+<title>gg doklady</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="gg doklady">
+<link rel="stylesheet" href="css/fonts.css">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/version.js"></script>
+</head>
+<body>
+<header class="top">
+  <a href="#/" class="brand"><img src="assets/logo/wordmark-wht.png" alt="grupeto guys"></a>
+  <span class="mode">zkušební režim</span>
+  <button id="menu-btn" class="menu-btn" aria-label="menu" aria-controls="menu">menu</button>
+</header>
+<nav id="menu" aria-label="menu">
+  <a href="#/" data-page="doklady">doklady</a>
+  <a href="#/prijmy" data-page="prijmy">příjmy</a>
+  <a href="#/vyrovnani" data-page="vyrovnani">vyrovnání</a>
+  <a href="#/nastaveni" data-page="nastaveni">nastavení</a>
+  <img src="assets/logo/symbol-yellow.png" alt="" class="sym">
+</nav>
+<div id="scrim"></div>
+<div id="view"></div>
+<div id="toast" role="status" hidden></div>
+<input id="camera" type="file" accept="image/*" capture="environment" hidden>
+<input id="pick" type="file" accept="image/*,application/pdf" multiple hidden>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,58 @@
+/* grupeto guys – design tokens (podle manuálu grafických standardů 1.1) */
+
+/* Písmo: PP Mori (až Michal dodá soubory do assets/fonts/, viz css/fonts.css),
+   do té doby zabalený Inter. Nic se nenačítá z internetu. */
+
+:root {
+  /* barvy */
+  --gg-yellow: #ffff00;
+  --gg-pink:   #ff28c3;
+  --gg-mint:   #55ffc8;
+  --gg-black:  #000000;
+  --gg-white:  #ffffff;
+  --gg-bg:     #ebebeb;
+  --gg-muted:  #5c5c5c;   /* sekundární text na světlém pozadí */
+  --gg-line:   #000000;
+
+  /* sémantika */
+  --gg-action:   var(--gg-yellow); /* hlavní akce */
+  --gg-expense:  var(--gg-pink);   /* výdaj, chyba, duplicita */
+  --gg-income:   var(--gg-mint);   /* příjem, úspěch */
+  --gg-pending:  var(--gg-yellow); /* nezkontrolováno */
+  --gg-on-color: var(--gg-black);  /* text na žluté/růžové/mint */
+
+  /* písmo */
+  --gg-font: "PP Mori", "Inter", system-ui, -apple-system, sans-serif;
+  --gg-w-semibold: 600;
+  --gg-w-black: 900;
+
+  --gg-fs-xs: 12px;
+  --gg-fs-sm: 14px;
+  --gg-fs-md: 16px;
+  --gg-fs-lg: 20px;
+  --gg-fs-xl: 28px;
+  --gg-fs-2xl: 40px;
+
+  /* tvary a rozestupy */
+  --gg-radius: 6px;
+  --gg-border: 2px solid var(--gg-line);
+  --gg-space-1: 4px;
+  --gg-space-2: 8px;
+  --gg-space-3: 12px;
+  --gg-space-4: 16px;
+  --gg-space-5: 24px;
+  --gg-space-6: 32px;
+  --gg-tap: 44px;          /* minimální dotyková plocha */
+}
+
+body {
+  margin: 0;
+  background: var(--gg-bg);
+  color: var(--gg-black);
+  font-family: var(--gg-font);
+  font-weight: var(--gg-w-semibold);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, .gg-amount { font-weight: var(--gg-w-black); letter-spacing: -0.01em; }
+.gg-amount { font-variant-numeric: tabular-nums; }

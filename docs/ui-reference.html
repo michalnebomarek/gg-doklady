@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gg doklady – ukázka stylu</title>
+<!-- jen ukázka stylu; ve finální appce jsou písma zabalená lokálně (žádné externí zdroje) -->
+<link rel="stylesheet" href="../css/tokens.css">
+<style>
+  .wrap { display:flex; gap:40px; flex-wrap:wrap; justify-content:center; padding:40px 16px; }
+  .phone { width:375px; min-height:760px; background:var(--gg-bg); border:var(--gg-border); border-radius:28px; overflow:hidden; position:relative; display:flex; flex-direction:column; }
+  .cap { text-align:center; font-size:var(--gg-fs-sm); color:var(--gg-muted); margin-top:8px; }
+  header { background:var(--gg-black); padding:18px 16px 14px; display:flex; align-items:center; justify-content:space-between; }
+  header img { height:22px; }
+  header .sym { height:30px; }
+  .stripe { display:block; width:100%; height:auto; }
+  main { padding:16px; flex:1; }
+  .month { display:flex; justify-content:space-between; align-items:baseline; margin:4px 0 12px; }
+  .month h1 { font-size:var(--gg-fs-xl); margin:0; }
+  .month span { font-size:var(--gg-fs-sm); color:var(--gg-muted); }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:16px; }
+  .stat { border:var(--gg-border); border-radius:var(--gg-radius); padding:10px 12px; }
+  .stat.exp { background:var(--gg-pink); } .stat.inc { background:var(--gg-mint); }
+  .stat small { font-size:var(--gg-fs-xs); display:block; }
+  .stat b { font-size:var(--gg-fs-lg); font-weight:900; font-variant-numeric:tabular-nums; }
+  .chips { display:flex; gap:6px; overflow-x:auto; margin-bottom:12px; }
+  .chip { border:var(--gg-border); border-radius:999px; padding:6px 12px; font-size:var(--gg-fs-sm); background:var(--gg-white); white-space:nowrap; }
+  .chip.on { background:var(--gg-black); color:var(--gg-white); }
+  .doc { display:flex; gap:12px; align-items:center; background:var(--gg-white); border:var(--gg-border); border-radius:var(--gg-radius); padding:10px; margin-bottom:8px; }
+  .thumb { width:44px; height:56px; background:#d6d6d6; border-radius:3px; flex:none; }
+  .doc .t { flex:1; min-width:0; }
+  .doc .t b { display:block; font-size:var(--gg-fs-md); }
+  .doc .t small { color:var(--gg-muted); font-size:var(--gg-fs-xs); }
+  .doc .r { text-align:right; }
+  .doc .r b { font-weight:900; font-variant-numeric:tabular-nums; }
+  .tag { display:inline-block; font-size:11px; padding:2px 6px; border-radius:3px; border:1.5px solid #000; margin-top:4px; }
+  .tag.exp { background:var(--gg-pink); } .tag.inc { background:var(--gg-mint); } .tag.pend { background:var(--gg-yellow); }
+  .cta { position:sticky; bottom:0; padding:12px 16px 20px; background:linear-gradient(transparent, var(--gg-bg) 30%); }
+  .btn { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:56px; font:900 var(--gg-fs-lg) var(--gg-font); background:var(--gg-yellow); color:#000; border:var(--gg-border); border-radius:var(--gg-radius); cursor:pointer; }
+  .btn.sec { background:var(--gg-white); font-size:var(--gg-fs-md); min-height:var(--gg-tap); }
+  /* kontrola dokladu */
+  .photo { height:220px; background:#cfcfcf; border-bottom:var(--gg-border); display:flex; align-items:center; justify-content:center; color:var(--gg-muted); font-size:var(--gg-fs-sm); }
+  .field { margin-bottom:10px; }
+  .field label { display:block; font-size:var(--gg-fs-xs); margin-bottom:4px; }
+  .field input, .field select { width:100%; box-sizing:border-box; min-height:var(--gg-tap); border:var(--gg-border); border-radius:var(--gg-radius); padding:8px 10px; font:600 var(--gg-fs-md) var(--gg-font); background:var(--gg-white); }
+  .field.warn input { background:#fff6fc; border-color:var(--gg-pink); }
+  .field.warn label::after { content:" · zkontroluj, nejsem si jistý"; color:#b0007f; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .ok { background:var(--gg-mint); border:var(--gg-border); border-radius:var(--gg-radius); padding:10px 12px; font-size:var(--gg-fs-sm); margin-bottom:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div>
+    <div class="phone">
+      <header>
+        <img src="../assets/logo/wordmark-wht.png" alt="grupeto guys">
+        <img class="sym" src="../assets/logo/symbol-yellow.png" alt="">
+      </header>
+      <img class="stripe" src="../assets/pruhy/pruh-v1.png" alt="">
+      <main>
+        <div class="month"><h1>prosinec 26</h1><span>9 dokladů</span></div>
+        <div class="stats">
+          <div class="stat exp"><small>firemní karta</small><b>14 312 Kč</b></div>
+          <div class="stat inc"><small>pokladna</small><b>1 099 Kč</b></div>
+        </div>
+        <div class="chips">
+          <span class="chip on">vše</span><span class="chip">karta</span><span class="chip">pokladna</span><span class="chip">bez souboru · 1</span>
+        </div>
+        <div class="doc"><div class="thumb"></div><div class="t"><b>9 · Shoptet předplatné</b><small>14. 12. · e-shop</small><br><span class="tag exp">karta</span></div><div class="r"><b>5 750,00 Kč</b></div></div>
+        <div class="doc"><div class="thumb"></div><div class="t"><b>8 · Capcut předplatné</b><small>9. 12. · admin</small><br><span class="tag inc">pokladna</span></div><div class="r"><b>699,00 Kč</b></div></div>
+        <div class="doc"><div class="thumb"></div><div class="t"><b>7 · Půjčení techniky</b><small>8. 12. · produkce</small><br><span class="tag exp">karta</span> <span class="tag pend">chybí soubor</span></div><div class="r"><b>1 597,00 Kč</b></div></div>
+        <div class="doc"><div class="thumb"></div><div class="t"><b>6 · Claude předplatné</b><small>5. 12. · admin</small><br><span class="tag exp">karta</span></div><div class="r"><b>453,90 Kč</b><br><small style="color:var(--gg-muted)">18,00 EUR</small></div></div>
+      </main>
+      <div class="cta"><button class="btn">vyfotit doklad</button></div>
+    </div>
+    <p class="cap">přehled měsíce</p>
+  </div>
+
+  <div>
+    <div class="phone">
+      <div class="photo">náhled vyfoceného dokladu</div>
+      <main>
+        <div class="ok">doklad č. 10 · uloží se do prosinec / karta</div>
+        <div class="field"><label>co</label><input value="Nákup rekvizit v Jysku"></div>
+        <div class="row2">
+          <div class="field"><label>kolik (Kč)</label><input value="1 800,00"></div>
+          <div class="field"><label>EUR</label><input value="-"></div>
+        </div>
+        <div class="row2">
+          <div class="field"><label>kdy</label><input value="14. 12. 2026"></div>
+          <div class="field"><label>č. dokladu</label><input value="10"></div>
+        </div>
+        <div class="row2"><div class="field"><label>úhrada</label><select><option>firemní karta</option><option>pokladna</option></select></div><div class="field"><label>kategorie · navrženo</label><select><option>vybavení studia</option></select></div></div>
+        <div class="field"><label>poznámka</label><input value=""></div>
+      </main>
+      <div class="cta" style="display:grid;gap:8px"><button class="btn">uložit na disk</button><button class="btn sec">vyfotit znovu</button></div>
+    </div>
+    <p class="cap">nový doklad před uložením</p>
+  </div>
+
+</div>
+</body>
+</html>

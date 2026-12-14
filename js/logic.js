@@ -1,0 +1,218 @@
+// Čistá logika appky: číslování, názvy souborů, návrh kategorie a akce,
+// duplicity, vyrovnání. Nic tady nesahá na síť ani na úložiště,
+// takže se to dá testovat (tests/logic.test.mjs).
+
+/** "2026-12-14" -> "2026-12" */
+export function monthOf(isoDate) {
+  return String(isoDate).slice(0, 7);
+}
+
+/** Další volné číslo dokladu v měsíci: nejvyšší použité + 1. Řádky "+" se nepočítají. */
+export function nextNumber(dokladyInMonth) {
+  let max = 0;
+  for (const d of dokladyInMonth) {
+    const n = Number(d.num);
+    if (Number.isInteger(n) && n > max) max = n;
+  }
+  return max + 1;
+}
+
+/** Díry v číslování (např. 1, 2, 4 -> [3]). */
+export function numberGaps(dokladyInMonth) {
+  const nums = new Set(dokladyInMonth.map((d) => Number(d.num)).filter(Number.isInteger));
+  const max = Math.max(0, ...nums);
+  const gaps = [];
+  for (let i = 1; i <= max; i++) if (!nums.has(i)) gaps.push(i);
+  return gaps;
+}
+
+/** Čísla použitá víckrát. */
+export function duplicateNumbers(dokladyInMonth) {
+  const seen = new Map();
+  for (const d of dokladyInMonth) seen.set(d.num, (seen.get(d.num) || 0) + 1);
+  return [...seen].filter(([, c]) => c > 1).map(([n]) => n);
+}
+
+const BAD_CHARS = /[\\/:*?"<>|#%\u0000-\u001f]/g;
+
+/** Přípona souboru z názvu nebo MIME typu, malými písmeny. */
+export function extensionOf(fileName = "", mime = "") {
+  const m = /\.([a-z0-9]{1,5})$/i.exec(fileName);
+  if (m) return m[1].toLowerCase().replace("jpeg", "jpg");
+  const map = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", "image/webp": "webp" };
+  return map[mime] || "bin";
+}
+
+/**
+ * Název souboru dokladu: RRRR-MM_NN.ext, volitelně s dovětkem.
+ * fileName("2026-11", 7, "pdf") -> "2026-11_07.pdf"
+ * fileName("2026-11", 7, "pdf", "finální faktura") -> "2026-11_07_finální faktura.pdf"
+ */
+export function fileName(month, num, ext, suffix = "") {
+  const nn = String(num).padStart(2, "0");
+  const clean = String(suffix || "").replace(BAD_CHARS, "").replace(/\s+/g, " ").trim();
+  return `${month}_${nn}${clean ? "_" + clean : ""}.${ext}`;
+}
+
+/** Název souboru příjmu: RRRR-MM_P_NN.ext (vlastní řada, aby se nepletla s doklady). */
+export function incomeFileName(month, num, ext) {
+  return `${month}_P${String(num).padStart(2, "0")}.${ext}`;
+}
+
+/** Normalizace textu pro porovnávání: malá písmena, bez diakritiky, jen písmena a čísla. */
+export function norm(text) {
+  return String(text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function tokens(text) {
+  return norm(text).split(" ").filter((t) => t.length >= 3);
+}
+
+/**
+ * Navrhne hodnotu (kategorii nebo akci) pro popis.
+ * rules: [{ name, keywords: [..], learned: [..] }]
+ * history: [{ co, value }] starší záznamy (nejnovější na konci)
+ * Vrací { value, reason } kde reason je "naučeno" | "podle historie" | "klíčové slovo" | null.
+ */
+export function suggest(text, rules, history = [], fallback = null) {
+  const n = norm(text);
+  if (!n) return { value: fallback, reason: null };
+
+  // 1) naučené popisy (přesná shoda)
+  for (const r of rules) {
+    if ((r.learned || []).some((l) => norm(l) === n)) return { value: r.name, reason: "naučeno" };
+  }
+  // 2) historie: stejný popis, jinak nejvíc společných slov
+  const known = new Set(rules.map((r) => r.name));
+  const hist = history.filter((h) => h.value && known.has(h.value));
+  for (let i = hist.length - 1; i >= 0; i--) {
+    if (norm(hist[i].co) === n) return { value: hist[i].value, reason: "podle historie" };
+  }
+  const tk = new Set(tokens(text));
+  let best = null;
+  let bestScore = 0;
+  for (let i = hist.length - 1; i >= 0; i--) {
+    const score = tokens(hist[i].co).filter((t) => tk.has(t)).length;
+    if (score > bestScore) { best = hist[i]; bestScore = score; }
+  }
+  if (best) return { value: best.value, reason: "podle historie" };
+
+  // 3) klíčová slova (začátek slova, bez diakritiky). Když sedí víc kategorií,
+  //    vyhraje ta, jejíž slovo je v popisu nejdřív ("Shoptet předplatné" -> e-shop).
+  const words = n.split(" ");
+  let hitRule = null;
+  let hitPos = Infinity;
+  for (const r of rules) {
+    for (const kw of r.keywords || []) {
+      const k = norm(kw);
+      if (!k) continue;
+      let pos;
+      if (k.includes(" ")) {
+        const i = n.indexOf(k);
+        pos = i < 0 ? -1 : n.slice(0, i).split(" ").filter(Boolean).length;
+      } else {
+        pos = words.findIndex((w) => w.startsWith(k));
+      }
+      if (pos >= 0 && pos < hitPos) { hitRule = r; hitPos = pos; }
+    }
+  }
+  if (hitRule) return { value: hitRule.name, reason: "klíčové slovo" };
+  return { value: fallback, reason: null };
+}
+
+/** Přidá popis do naučených u vybraného pravidla a odebere ho z ostatních. Vrací nové pole. */
+export function learn(rules, text, value) {
+  const n = norm(text);
+  if (!n) return rules;
+  return rules.map((r) => {
+    const learned = (r.learned || []).filter((l) => norm(l) !== n);
+    if (r.name === value) learned.push(String(text).trim());
+    return { ...r, learned };
+  });
+}
+
+/** Nejčastější akce mezi doklady měsíce (akce často kopíruje měsíc). */
+export function mostCommonAkce(dokladyInMonth) {
+  const c = new Map();
+  for (const d of dokladyInMonth) if (d.akce) c.set(d.akce, (c.get(d.akce) || 0) + 1);
+  let best = null;
+  let bestN = 0;
+  for (const [a, n] of c) if (n > bestN) { best = a; bestN = n; }
+  return best;
+}
+
+/** Možné duplicity: stejná částka a stejné datum. */
+export function findDuplicates(doklady, { kolik, kdy }, ignoreId = null) {
+  return doklady.filter((d) => d.id !== ignoreId && Number(d.kolik) === Number(kolik) && d.kdy === kdy);
+}
+
+/** Součty měsíce: karta, pokladna, celkem. */
+export function monthTotals(dokladyInMonth) {
+  const t = { karta: 0, pokladna: 0, celkem: 0 };
+  for (const d of dokladyInMonth) {
+    const k = Number(d.kolik) || 0;
+    t[d.uhrada === "pokladna" ? "pokladna" : "karta"] += k;
+    t.celkem += k;
+  }
+  return t;
+}
+
+/**
+ * Vyrovnání: kdo kolik zaplatil ze svého (pokladna), po měsících.
+ * Vrací [{ month, people: [{ who, total, items }], total }] od nejnovějšího.
+ */
+export function settlement(doklady) {
+  const byMonth = new Map();
+  for (const d of doklady) {
+    if (d.uhrada !== "pokladna") continue;
+    const m = d.month || monthOf(d.kdy);
+    if (!byMonth.has(m)) byMonth.set(m, new Map());
+    const who = d.platil || "neuvedeno";
+    const people = byMonth.get(m);
+    if (!people.has(who)) people.set(who, { who, total: 0, items: [] });
+    const p = people.get(who);
+    p.total += Number(d.kolik) || 0;
+    p.items.push(d);
+  }
+  return [...byMonth]
+    .sort(([a], [b]) => (a < b ? 1 : -1))
+    .map(([month, people]) => {
+      const list = [...people.values()].sort((a, b) => b.total - a.total);
+      return { month, people: list, total: list.reduce((s, p) => s + p.total, 0) };
+    });
+}
+
+/** Celkové součty za osobu přes všechny měsíce. */
+export function settlementTotals(doklady) {
+  const m = new Map();
+  for (const d of doklady) {
+    if (d.uhrada !== "pokladna") continue;
+    const who = d.platil || "neuvedeno";
+    m.set(who, (m.get(who) || 0) + (Number(d.kolik) || 0));
+  }
+  return [...m].map(([who, total]) => ({ who, total })).sort((a, b) => b.total - a.total);
+}
+
+/** Částka zadaná česky ("1 234,50", "1234.5", "1.234,50 Kč") -> číslo, nebo null. */
+export function parseAmount(input) {
+  let s = String(input ?? "").replace(/[^\d,.\-]/g, "");
+  if (!s || s === "-") return null;
+  const lastComma = s.lastIndexOf(",");
+  const lastDot = s.lastIndexOf(".");
+  if (lastComma > -1 && lastDot > -1) {
+    // tisíce jedním, desetinné druhým oddělovačem
+    if (lastComma > lastDot) s = s.replace(/\./g, "").replace(",", ".");
+    else s = s.replace(/,/g, "");
+  } else if (lastComma > -1) {
+    s = s.replace(/,/g, (m, i) => (i === lastComma ? "." : ""));
+  } else if ((s.match(/\./g) || []).length > 1) {
+    s = s.replace(/\./g, "");
+  }
+  const n = Number(s);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : null;
+}
