@@ -6,7 +6,7 @@ import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { demoData } from "./demo-data.js";
 import { learn, monthOf, nextNumber } from "./logic.js";
 
-const KEY = "gg-doklady-demo-v2";
+const KEY = "gg-doklady-demo-v3";
 
 function load() {
   try {
@@ -122,6 +122,98 @@ export class DemoStore {
     list.push({ name: n, keywords: nameAsKeyword ? [n.toLowerCase()] : [], learned: [] });
     this.save();
     return n;
+  }
+
+  // ---- opravy (jen vlastní záznamy appky, vždy po potvrzení uživatelem)
+
+  /** Oprava data platby podle výpisu. Číslo dokladu ani soubor se nemění. */
+  async fixDate(id, kdy) {
+    const d = this.db.doklady.find((x) => x.id === id);
+    if (!d) throw new Error("doklad nenalezen");
+    d.kdyPuvodne = d.kdyPuvodne || d.kdy;
+    d.kdy = kdy;
+    this.save();
+    return d;
+  }
+
+  // ---- výpis z banky
+
+  async statement(month) {
+    return (this.db.vypisy || {})[month] || null;
+  }
+
+  async saveStatement(month, st) {
+    this.db.vypisy = { ...(this.db.vypisy || {}), [month]: { ...st, importedAt: new Date().toISOString() } };
+    this.save();
+  }
+
+  async resolutions() {
+    return this.db.vyreseno || {};
+  }
+
+  async resolve(txId, value) {
+    this.db.vyreseno = { ...(this.db.vyreseno || {}) };
+    if (value) this.db.vyreseno[txId] = value;
+    else delete this.db.vyreseno[txId];
+    this.save();
+  }
+
+  // ---- zápůjčky od společníků
+
+  async zapujcky() {
+    return [...(this.db.zapujcky || [])].sort((a, b) => (a.kdy < b.kdy ? 1 : -1));
+  }
+
+  async addZapujcka(z) {
+    const month = monthOf(z.kdy);
+    const list = (this.db.zapujcky ||= []);
+    const num = list.filter((x) => monthOf(x.kdy) === month).length + 1;
+    const rec = { ...z, id: `local-z-${Date.now()}`, month, num, splatky: [] };
+    list.push(rec);
+    this.save();
+    return rec;
+  }
+
+  async addSplatka(id, s) {
+    const z = (this.db.zapujcky || []).find((x) => x.id === id);
+    if (!z) throw new Error("zápůjčka nenalezena");
+    z.splatky.push({ ...s, id: `s-${Date.now()}` });
+    this.save();
+    return z;
+  }
+
+  async addZapujckaFile(id, file) {
+    const z = (this.db.zapujcky || []).find((x) => x.id === id);
+    z.files = [...(z.files || []), file];
+    this.save();
+    return z;
+  }
+
+  // ---- vyrovnání a uzávěrka
+
+  async proplaceno() {
+    return this.db.proplaceno || [];
+  }
+
+  async markProplaceno(month, who, kolik) {
+    (this.db.proplaceno ||= []).push({ month, who, kolik, kdy: new Date().toISOString().slice(0, 10) });
+    this.save();
+  }
+
+  async unmarkProplaceno(month, who) {
+    this.db.proplaceno = (this.db.proplaceno || []).filter((p) => !(p.month === month && p.who === who));
+    this.save();
+  }
+
+  async uzaverka(month) {
+    return (this.db.uzaverky || {})[month] || null;
+  }
+
+  async setUzaverka(month, value) {
+    this.db.uzaverky = { ...(this.db.uzaverky || {}) };
+    if (value) this.db.uzaverky[month] = value;
+    else delete this.db.uzaverky[month];
+    this.save();
   }
 
   async people() {

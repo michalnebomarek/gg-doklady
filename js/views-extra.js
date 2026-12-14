@@ -1,0 +1,351 @@
+// Obrazovky: kontrola měsíce s výpisem z banky, výběr hotovosti, zápůjčky.
+import * as f from "./format.js";
+import { decodeStatement, demoGPC, parseGPC, reconcile } from "./bank.js";
+import { extensionOf, monthOf, numberGaps, parseAmount } from "./logic.js";
+import { $view, ICON, esc, h, pickFile, showSheet, state, store, toast } from "./ui.js";
+
+export { showSheet };
+
+// ---------- kontrola měsíce ----------
+
+async function checkMonth(month) {
+  const [st, resolved, doklady, prijmy, zapujcky, uz] = await Promise.all([
+    store.statement(month), store.resolutions(), store.allDoklady(), store.allPrijmy(), store.zapujcky(), store.uzaverka(month),
+  ]);
+  const inMonth = doklady.filter((d) => d.month === month);
+  const res = st ? reconcile(st.txs, { doklady, prijmy, zapujcky, resolved }, { from: `${month}-01`, to: `${month}-31` }) : null;
+  const dateIssues = res ? res.matched.filter((m) => m.kind === "doklad" && m.dateDiff !== 0 && !resolved[m.tx.id]?.keepDate) : [];
+  const amountIssues = res ? res.matched.filter((m) => m.amountDiff && Math.abs(m.amountDiff) >= 0.01) : [];
+  const noFile = inMonth.filter((d) => d.typ !== "vyber" && !(d.files || []).length);
+  const gaps = numberGaps(inMonth);
+  const open = res ? res.unmatchedTx.length + dateIssues.length + res.missingInBank.length : null;
+  return { st, res, resolved, inMonth, dateIssues, amountIssues, noFile, gaps, open, uz };
+}
+
+/** Řádek na přehledu měsíce: stav kontroly s výpisem. */
+export async function kontrolaLine(month) {
+  const c = await checkMonth(month);
+  if (c.uz) return `<p class="alert"><span class="dot pokladna"></span><a href="#/kontrola/${month}">připraveno pro účetní ${f.dateShort(c.uz.kdy)}</a></p>`;
+  if (!c.st) return `<p class="alert"><a class="link" href="#/kontrola/${month}">nahrát výpis z banky a zkontrolovat měsíc ›</a></p>`;
+  if (c.open) return `<p class="alert"><span class="dot pend"></span><a class="link" href="#/kontrola/${month}">kontrola s výpisem: ${f.plural(c.open, "věc", "věci", "věcí")} k vyřešení ›</a></p>`;
+  return `<p class="alert"><span class="dot pokladna"></span><a class="link" href="#/kontrola/${month}">výpis sedí ›</a></p>`;
+}
+
+function txRow(tx, actions) {
+  return h`<div class="row">
+    <div class="t"><div class="name">${esc(tx.name || (tx.amount < 0 ? "odchozí platba" : "příchozí platba"))}</div>
+      <div class="meta">${f.dateShort(tx.date)}${tx.vs ? ` · VS ${esc(tx.vs)}` : ""}${tx.note ? ` · ${esc(tx.note)}` : ""}</div>
+      <div class="acts">${actions}</div></div>
+    <div class="r ${tx.amount > 0 ? "plus" : ""}">${tx.amount > 0 ? "+" : "−"}${f.kc(Math.abs(tx.amount))}</div>
+  </div>`;
+}
+
+export async function viewKontrola(month) {
+  const c = await checkMonth(month);
+  const back = `#/kontrola/${month}`;
+  const ok = (cond) => `<span class="dot ${cond ? "pokladna" : "pend"}"></span>`;
+  const issues = c.res ? c.res.unmatchedTx : [];
+  const out = issues.filter((t) => t.amount < 0);
+  const inc = issues.filter((t) => t.amount > 0);
+
+  $view.innerHTML = h`
+    <main>
+      <div class="month"><h1>kontrola · ${f.monthLabel(month)}</h1>
+        <a class="chev" href="#/kontrola/${f.shiftMonth(month, -1)}" aria-label="předchozí měsíc">${ICON.left}</a>
+        <a class="chev" href="#/kontrola/${f.shiftMonth(month, 1)}" aria-label="další měsíc">${ICON.right}</a></div>
+
+      <section class="card">
+        <h2>výpis z banky</h2>
+        ${c.st ? h`<p class="muted">${f.date(c.st.from)} – ${f.date(c.st.to)} · ${f.plural(c.st.txs.length, "platba", "platby", "plateb")} · ${c.res.matched.length} sedí</p>
+          <button class="btn sec small" data-act="upload">${ICON.upload}nahrát jiný výpis</button>`
+        : h`<p class="muted">stáhni si z banky výpis za měsíc ve formátu <b>GPC</b> a nahraj ho sem. appka ho porovná s doklady a řekne ti, co chybí. výpis zůstává jen v telefonu.</p>
+          <div class="hrow wrap"><button class="btn small" data-act="upload">${ICON.upload}nahrát výpis (.gpc)</button>
+          ${store.mode === "demo" ? `<button class="btn sec small" data-act="demo">zkusit zkušební výpis</button>` : ""}</div>`}
+      </section>
+
+      ${c.st && !c.open && !c.amountIssues.length ? `<p class="alert"><span class="dot pokladna"></span>všechny platby ve výpisu sedí s doklady.</p>` : ""}
+
+      ${out.length ? h`<h2 class="section-h">platby kartou bez dokladu · ${out.length}</h2>
+        <div class="list">${out.map((tx) => txRow(tx, `
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="doklad">přidat doklad</button>
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="vyber">výběr hotovosti</button>
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="more">jiné…</button>`)).join("")}</div>` : ""}
+
+      ${inc.length ? h`<h2 class="section-h">příchozí platby, které appka nezná · ${inc.length}</h2>
+        <div class="list">${inc.map((tx) => txRow(tx, `
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="prijem">je to příjem</button>
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="zapujcka">zápůjčka</button>
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="ignore">bez dokladu</button>`)).join("")}</div>` : ""}
+
+      ${c.dateIssues.length ? h`<h2 class="section-h">datum platby nesedí · ${c.dateIssues.length}</h2>
+        <div class="list">${c.dateIssues.map((m) => h`<div class="row">
+          <span class="no">${m.item.num}</span>
+          <div class="t"><div class="name">${esc(m.item.co)}</div>
+            <div class="meta">v appce ${f.dateShort(m.item.kdy)} · v bance ${f.dateShort(m.tx.date)}</div>
+            <div class="acts"><button class="chip on" data-fix="${esc(m.item.id)}|${m.tx.date}">opravit na ${f.dateShort(m.tx.date)}</button>
+              <button class="chip" data-keep="${esc(m.tx.id)}">nechat</button></div></div>
+          <div class="r">${f.kc(m.item.kolik)}</div></div>`).join("")}</div>` : ""}
+
+      ${c.amountIssues.length ? h`<h2 class="section-h">částka se liší (kurz) · ${c.amountIssues.length}</h2>
+        <div class="list">${c.amountIssues.map((m) => h`<a class="row" href="#/doklad/${esc(m.item.id)}">
+          <span class="no">${m.item.num || ""}</span>
+          <div class="t"><div class="name">${esc(m.item.co)}</div><div class="meta">v appce ${f.kc(m.item.kolik)} · v bance ${f.kc(Math.abs(m.tx.amount))}</div></div>
+          <div class="r">${m.amountDiff > 0 ? "+" : ""}${f.kc(m.amountDiff)}</div></a>`).join("")}</div>` : ""}
+
+      ${c.res?.missingInBank.length ? h`<h2 class="section-h">doklady kartou, které ve výpisu nejsou · ${c.res.missingInBank.length}</h2>
+        <p class="lead">možná se platilo jindy, jinou kartou, nebo je v dokladu překlep v částce.</p>
+        <div class="list">${c.res.missingInBank.map((d) => h`<a class="row" href="#/doklad/${esc(d.id)}">
+          <span class="no">${d.num}</span>
+          <div class="t"><div class="name">${esc(d.co)}</div><div class="meta">${f.dateShort(d.kdy)}</div></div>
+          <div class="r">${f.kc(d.kolik)}</div></a>`).join("")}</div>` : ""}
+
+      <h2 class="section-h">uzávěrka pro účetní</h2>
+      <section class="card checklist">
+        <p>${ok(!!c.st)}výpis z banky ${c.st ? "nahraný" : "zatím chybí"}</p>
+        <p>${ok(c.st && !issues.length)}${!c.st ? "platby zatím nejde zkontrolovat" : issues.length ? `${f.plural(issues.length, "platba nemá", "platby nemají", "plateb nemá")} doklad` : "každá platba má doklad"}</p>
+        <p>${ok(!c.gaps.length)}${c.gaps.length ? `v číslování chybí ${c.gaps.join(", ")}` : "číslování bez děr"}</p>
+        <p>${ok(!c.noFile.length)}${c.noFile.length ? `${f.plural(c.noFile.length, "doklad nemá", "doklady nemají", "dokladů nemá")} soubor` : "všechny doklady mají soubor"}</p>
+        ${c.uz ? h`<div class="msg ok">připraveno pro účetní ${f.date(c.uz.kdy)}</div><button class="btn ghost small" data-act="reopen">otevřít měsíc znovu</button>`
+          : `<button class="btn small mt" data-act="close">označit jako připravené pro účetní</button>`}
+      </section>
+    </main>`;
+
+  let confirmClose = false;
+  $view.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === "upload") {
+      const file = await pickFile(".gpc,.GPC,text/plain,application/octet-stream");
+      if (!file) return;
+      const st = parseGPC(decodeStatement(await file.arrayBuffer()));
+      if (!st.txs.length) return toast("v souboru nejsou žádné platby. je to opravdu GPC?");
+      await store.saveStatement(month, { ...st, fileName: file.name });
+      toast(`načteno ${f.plural(st.txs.length, "platba", "platby", "plateb")}`);
+      return viewKontrola(month);
+    }
+    if (act === "demo") {
+      const st = parseGPC(demoGPC(month, await store.allDoklady(), await store.allPrijmy(), await store.zapujcky()));
+      await store.saveStatement(month, { ...st, fileName: "zkusebni.gpc" });
+      return viewKontrola(month);
+    }
+    if (act === "close") {
+      const blockers = (c.st ? 0 : 1) + issues.length + c.gaps.length + c.noFile.length;
+      if (blockers && !confirmClose) {
+        confirmClose = true;
+        b.textContent = "pořád něco chybí. klepni znovu, jestli i tak";
+        return;
+      }
+      await store.setUzaverka(month, { kdy: f.today() });
+      toast(`${f.monthLabel(month)} je připravený pro účetní`);
+      return viewKontrola(month);
+    }
+    if (act === "reopen") { await store.setUzaverka(month, null); return viewKontrola(month); }
+    if (b.dataset.fix) {
+      const [id, date] = b.dataset.fix.split("|");
+      await store.fixDate(id, date);
+      toast(`datum opraveno na ${f.date(date)}`);
+      return viewKontrola(month);
+    }
+    if (b.dataset.keep) { await store.resolve(b.dataset.keep, { keepDate: true }); return viewKontrola(month); }
+
+    const tx = c.st?.txs.find((t) => t.id === b.dataset.tx);
+    if (!tx) return;
+    const amount = Math.abs(tx.amount);
+    switch (b.dataset.do) {
+      case "doklad":
+        state.pending = [];
+        state.prefill = { co: tx.name, kolik: amount, kdy: tx.date, vs: tx.vs, back };
+        location.hash = "#/novy";
+        break;
+      case "vyber":
+        await addVyber(amount, tx.date, "");
+        viewKontrola(month);
+        break;
+      case "prijem":
+        state.prefill = { co: tx.name, kolik: amount, kdy: tx.date, back };
+        location.hash = `#/prijem/${monthOf(tx.date)}`;
+        break;
+      case "zapujcka":
+        state.prefill = { kolik: amount, kdy: tx.date, back };
+        location.hash = "#/zapujcka/nova";
+        break;
+      case "ignore":
+        await store.resolve(tx.id, { type: "ignore", label: "bez dokladu" });
+        viewKontrola(month);
+        break;
+      case "more":
+        showSheet([
+          { label: "poplatek banky (doklad je výpis)", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "poplatek banky" }); viewKontrola(month); } },
+          { label: "vrácení zápůjčky", act: () => (location.hash = "#/zapujcky") },
+          { label: "jiné, bez dokladu", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "bez dokladu" }); viewKontrola(month); } },
+        ]);
+        break;
+    }
+  };
+}
+
+// ---------- výběr hotovosti ----------
+
+async function addVyber(kolik, kdy, pozn) {
+  const month = monthOf(kdy);
+  const rec = await store.addDoklad({
+    typ: "vyber", num: await store.nextNumber(month), co: "výběr hotovosti", kolik, eur: null, kdy,
+    uhrada: "karta", platil: null, pozn, kategorie: "výběr hotovosti", akce: null, files: [],
+  });
+  toast(`výběr hotovosti ${f.kc(kolik)} zapsán jako č. ${rec.num}`);
+  return rec;
+}
+
+export async function viewVyber(month) {
+  const kdy = month === monthOf(f.today()) ? f.today() : `${month}-01`;
+  $view.innerHTML = h`
+    <main>
+      <a class="back" href="#/doklady/${month}">${ICON.left}${f.monthLabel(month)}</a>
+      <h1 class="title">výběr hotovosti</h1>
+      <p class="lead">peníze vybrané z firemní karty. doklad k tomu není, stačí výpis z banky. v tabulce bude řádek bez souboru.</p>
+      <div class="row2">
+        <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" inputmode="decimal" placeholder="0,00"></div>
+        <div class="field"><label for="kdy">kdy</label><input id="kdy" type="date" value="${kdy}"></div>
+      </div>
+      <div class="field"><label for="pozn">na co (nepovinné)</label><input id="pozn" placeholder="např. drobné na Giro" autocomplete="off"></div>
+      <div id="warn"></div>
+    </main>
+    <div class="cta"><button class="btn" data-act="save">uložit</button></div>`;
+  $view.onclick = async (e) => {
+    if (!e.target.closest("[data-act=save]")) return;
+    const kolik = parseAmount(document.getElementById("kolik").value);
+    const date = document.getElementById("kdy").value || f.today();
+    if (!kolik || kolik <= 0) { document.getElementById("warn").innerHTML = `<div class="msg err">vyplň částku</div>`; return; }
+    await addVyber(kolik, date, document.getElementById("pozn").value.trim());
+    location.hash = `#/doklady/${monthOf(date)}`;
+  };
+}
+
+// ---------- zápůjčky ----------
+
+function zbyva(z) {
+  return Number(z.kolik) - (z.splatky || []).reduce((s, x) => s + Number(x.kolik), 0);
+}
+
+export async function viewZapujcky() {
+  const list = await store.zapujcky();
+  const per = new Map();
+  for (const z of list) {
+    const p = per.get(z.who) || { who: z.who, pujceno: 0, zbyva: 0 };
+    p.pujceno += Number(z.kolik);
+    p.zbyva += zbyva(z);
+    per.set(z.who, p);
+  }
+  $view.innerHTML = h`
+    <main>
+      <h1 class="title">zápůjčky</h1>
+      <p class="lead">peníze, které někdo z vás půjčil firmě. nejsou to příjmy, firma je vrací. účetní k nim potřebuje smlouvu.</p>
+      ${per.size ? `<div class="people">${[...per.values()].map((p) => `<div class="person"><small>${esc(p.who)} · ještě vrátit</small><b>${f.kc(p.zbyva)}</b><small>půjčeno celkem ${f.kc(p.pujceno)}</small></div>`).join("")}</div>` : ""}
+      ${list.length ? `<div class="list">${list.map((z) => {
+        const rest = zbyva(z);
+        return h`<a class="row" href="#/zapujcka/${esc(z.id)}">
+          <div class="t"><div class="name">${esc(z.who)}${z.pozn ? ` · ${esc(z.pozn)}` : ""}</div>
+            <div class="meta">${f.date(z.kdy)} · ${rest <= 0 ? `<span class="dot pokladna"></span>vráceno celé` : `zbývá vrátit ${f.kc(rest)}`}${(z.files || []).length ? "" : ` <span class="pill warn">chybí smlouva</span>`}</div></div>
+          <div class="r">${f.kc(z.kolik)}</div></a>`;
+      }).join("")}</div>` : `<div class="empty">žádné zápůjčky. firma žije z vlastního.</div>`}
+    </main>
+    <div class="cta"><a class="btn" href="#/zapujcka/nova">nová zápůjčka</a></div>`;
+}
+
+function zapFileName(z, ext, suffix = "smlouva") {
+  return `${z.month}_Z${String(z.num).padStart(2, "0")}_${suffix}.${ext}`;
+}
+
+export async function viewZapujckaNova() {
+  const pre = state.prefill;
+  state.prefill = null;
+  const people = await store.people();
+  let who = people[0] || "";
+  let file = null;
+  const render = () => {
+    $view.innerHTML = h`
+      <main>
+        <a class="back" href="${pre?.back || "#/zapujcky"}">${ICON.left}zpět</a>
+        <h1 class="title">nová zápůjčka</h1>
+        <div class="field"><span class="lbl">kdo půjčil</span>
+          <div class="choice">${people.map((p) => `<button type="button" class="${p === who ? "on" : ""}" data-who="${esc(p)}">${esc(p)}</button>`).join("")}</div></div>
+        <div class="row2">
+          <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" inputmode="decimal" placeholder="0,00" value="${pre?.kolik ? f.amountInput(pre.kolik) : ""}"></div>
+          <div class="field"><label for="kdy">kdy přišlo na účet</label><input id="kdy" type="date" value="${pre?.kdy || f.today()}"></div>
+        </div>
+        <div class="field"><label for="pozn">na co (nepovinné)</label><input id="pozn" autocomplete="off" placeholder="např. výroba dresů"></div>
+        <div class="field"><span class="lbl">smlouva o zápůjčce</span>
+          <div class="hrow"><button type="button" class="btn sec small" data-act="file">${ICON.upload}${file ? "vybrat jinou" : "vybrat soubor"}</button><small class="muted">${file ? esc(file.name) : "můžeš doplnit i později"}</small></div></div>
+        <div id="warn"></div>
+      </main>
+      <div class="cta"><button class="btn" data-act="save">uložit</button></div>`;
+  };
+  render();
+  const keep = () => ({ kolik: document.getElementById("kolik").value, kdy: document.getElementById("kdy").value, pozn: document.getElementById("pozn").value });
+  const restore = (v) => { document.getElementById("kolik").value = v.kolik; document.getElementById("kdy").value = v.kdy; document.getElementById("pozn").value = v.pozn; };
+  $view.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.who) { const v = keep(); who = b.dataset.who; render(); restore(v); }
+    if (b.dataset.act === "file") { const v = keep(); file = (await pickFile()) || file; render(); restore(v); }
+    if (b.dataset.act === "save") {
+      const kolik = parseAmount(document.getElementById("kolik").value);
+      if (!kolik || kolik <= 0 || !who) { document.getElementById("warn").innerHTML = `<div class="msg err">vyplň, kdo půjčil a kolik</div>`; return; }
+      const z = await store.addZapujcka({ who, kolik, kdy: document.getElementById("kdy").value || f.today(), pozn: document.getElementById("pozn").value.trim(), files: [] });
+      if (file) await store.addZapujckaFile(z.id, { name: zapFileName(z, extensionOf(file.name, file.type)), mime: file.type, size: file.size });
+      toast("zápůjčka uložena");
+      location.hash = pre?.back || `#/zapujcka/${z.id}`;
+    }
+  };
+}
+
+export async function viewZapujcka(id) {
+  const z = (await store.zapujcky()).find((x) => x.id === id);
+  if (!z) { $view.innerHTML = `<main><div class="empty">tahle zápůjčka tu není.</div></main>`; return; }
+  const rest = zbyva(z);
+  $view.innerHTML = h`
+    <main>
+      <a class="back" href="#/zapujcky">${ICON.left}zápůjčky</a>
+      <h1 class="title">${esc(z.who)} půjčil firmě</h1>
+      <p class="big-amount num">${f.kc(z.kolik)}<small>${f.date(z.kdy)}</small></p>
+      <div class="facts">
+        <div><span>vráceno</span><b>${f.kc(Number(z.kolik) - rest)}</b></div>
+        <div><span>zbývá vrátit</span><b>${rest <= 0 ? `<span class="dot pokladna"></span>nic, vráceno celé` : f.kc(rest)}</b></div>
+        ${z.pozn ? `<div><span>na co</span><b>${esc(z.pozn)}</b></div>` : ""}
+      </div>
+      <h2 class="section-h">smlouva</h2>
+      ${(z.files || []).length ? `<ul class="files">${z.files.map((x) => `<li><span class="ext">${esc(extensionOf(x.name, x.mime))}</span><span>${esc(x.name)}</span></li>`).join("")}</ul>`
+        : `<p class="alert"><span class="dot pend"></span>smlouva chybí. účetní ji bude chtít.</p>`}
+      <button class="btn sec small" data-act="file">${ICON.upload}${(z.files || []).length ? "přidat další soubor" : "nahrát smlouvu"}</button>
+
+      <h2 class="section-h">vrácení</h2>
+      ${(z.splatky || []).length ? `<div class="list">${z.splatky.map((s) => `<div class="row"><div class="t"><div class="name">${f.date(s.kdy)}</div></div><div class="r">${f.kc(s.kolik)}</div></div>`).join("")}</div>` : `<p class="muted">zatím nic nevráceno.</p>`}
+      ${rest > 0 ? h`<section class="card mt">
+        <h2>zapsat vrácení</h2>
+        <div class="row2">
+          <div class="field"><label for="skolik">kolik (Kč)</label><input id="skolik" inputmode="decimal" value="${f.amountInput(rest)}"></div>
+          <div class="field"><label for="skdy">kdy odešlo</label><input id="skdy" type="date" value="${f.today()}"></div>
+        </div>
+        <button class="btn small" data-act="splatka">zapsat</button>
+      </section>` : ""}
+    </main>`;
+  $view.onclick = async (e) => {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "file") {
+      const file = await pickFile();
+      if (!file) return;
+      const n = (z.files || []).length;
+      await store.addZapujckaFile(z.id, { name: zapFileName(z, extensionOf(file.name, file.type), n ? `smlouva ${n + 1}` : "smlouva"), mime: file.type, size: file.size });
+      toast("smlouva přidána");
+      viewZapujcka(id);
+    }
+    if (act === "splatka") {
+      const kolik = parseAmount(document.getElementById("skolik").value);
+      if (!kolik || kolik <= 0) return;
+      await store.addSplatka(z.id, { kolik: Math.min(kolik, rest), kdy: document.getElementById("skdy").value || f.today() });
+      toast("vrácení zapsáno");
+      viewZapujcka(id);
+    }
+  };
+}

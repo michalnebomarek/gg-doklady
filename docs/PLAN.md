@@ -9,6 +9,14 @@ Každý krok končí verzí, kterou jde vyzkoušet v mobilu na https://michalneb
 - Příjmy, Vyrovnání, Nastavení (kdo může platit z pokladny, akce, kategorie).
 - Funguje offline, jde přidat na plochu telefonu. Vše jen v telefonu, nic se nikam neposílá.
 
+## Krok 1b – kontrola a evidence ✅
+- Kontrola měsíce s výpisem z banky (GPC): párování plateb s doklady, příjmy a zápůjčkami, oprava data podle banky, platby bez dokladu (přidat doklad, výběr hotovosti, poplatek banky), doklady, které ve výpisu nejsou.
+- Výběr hotovosti z karty (řádek bez souboru).
+- Zápůjčky od společníků: smlouva, vrácení, kolik zbývá.
+- Vyrovnání: označit jako proplacené.
+- Uzávěrka měsíce: „připraveno pro účetní“.
+- Dál: načtení QR Platby, ořez fotky a víc stránek do PDF.
+
 ## Krok 2 – napojení na Google
 - Návod pro Michala: Google Cloud projekt, zapnout Drive, Sheets a Picker API, OAuth klient, testovací uživatel. Údaje Michal vloží v appce do Nastavení (ne do kódu).
 - Přihlášení Googlem přímo v prohlížeči, oprávnění jen k souborům, které appka vytvoří nebo které Michal sám vybere (`drive.file` + Google Picker).

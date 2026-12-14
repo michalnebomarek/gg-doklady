@@ -5,85 +5,8 @@ import {
   monthTotals, mostCommonAkce, numberGaps, parseAmount, settlement, settlementTotals, suggest,
 } from "./logic.js";
 import { FALLBACK_CATEGORY } from "./defaults.js";
-import { DemoStore } from "./store.js";
-
-const store = new DemoStore();
-const $view = document.getElementById("view");
-const esc = f.esc;
-
-const state = {
-  pending: [], // soubory vybrané k novému dokladu
-  pendingFor: "doklad", // "doklad" | "prijem" | "soubor:<id>"
-  filter: "vse",
-  lastSaved: null,
-};
-
-// ---------- pomocníci ----------
-
-function h(strings, ...vals) {
-  return strings.reduce((out, s, i) => out + s + (i < vals.length ? vals[i] : ""), "");
-}
-
-const ICON = {
-  left: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`,
-  right: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>`,
-  camera: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`,
-  upload: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg>`,
-  check: `<svg viewBox="0 0 24 24" fill="none" stroke="#111" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
-};
-
-function monthSwitch(month, base) {
-  return h`<div class="month">
-    <h1>${f.monthLabel(month)}</h1>
-    <a class="chev" href="#/${base}/${f.shiftMonth(month, -1)}" aria-label="předchozí měsíc">${ICON.left}</a>
-    <a class="chev" href="#/${base}/${f.shiftMonth(month, 1)}" aria-label="další měsíc">${ICON.right}</a>
-  </div>`;
-}
-
-function uhradaText(d) {
-  return d.uhrada === "pokladna"
-    ? `<span class="dot pokladna"></span>pokladna${d.platil ? " · " + esc(d.platil) : ""}`
-    : `<span class="dot karta"></span>karta`;
-}
-
-function toast(msg) {
-  const t = document.getElementById("toast");
-  t.textContent = msg;
-  t.hidden = false;
-  clearTimeout(toast.t);
-  toast.t = setTimeout(() => (t.hidden = true), 2600);
-}
-
-async function makeThumb(file) {
-  if (!file.type.startsWith("image/")) return null;
-  try {
-    const bmp = await createImageBitmap(file);
-    const scale = 120 / Math.max(bmp.width, bmp.height);
-    const c = document.createElement("canvas");
-    c.width = Math.round(bmp.width * scale);
-    c.height = Math.round(bmp.height * scale);
-    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-    return c.toDataURL("image/jpeg", 0.7);
-  } catch {
-    return null; // např. HEIC v prohlížeči, který ho neumí
-  }
-}
-
-const NEW = "__nova__";
-
-function newItemRow(kind, placeholder) {
-  return `<div class="hrow add-new"><input id="new-${kind}" placeholder="${esc(placeholder)}" autocomplete="off" enterkeyhint="done">
-    <button type="button" class="btn small" data-act="new-${kind}">přidat</button>
-    <button type="button" class="btn ghost small" data-act="cancel-${kind}" aria-label="zrušit">×</button></div>`;
-}
-
-function focusNew(kind) {
-  document.getElementById(`new-${kind}`)?.focus();
-}
-
-function suggestionLabel(reason) {
-  return reason ? ` <span class="sugg">navrženo</span>` : "";
-}
+import { kontrolaLine, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky } from "./views-extra.js";
+import { $view, ICON, NEW, esc, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
 
 // ---------- obrazovky ----------
 
@@ -92,11 +15,12 @@ async function viewDoklady(month) {
   const t = monthTotals(list);
   const gaps = numberGaps(list);
   const dupNums = duplicateNumbers(list);
-  const noFile = list.filter((d) => !(d.files || []).length);
+  const needsFile = (d) => d.typ !== "vyber" && !(d.files || []).length;
+  const noFile = list.filter(needsFile);
   const shown = list.filter((d) =>
     state.filter === "karta" ? d.uhrada !== "pokladna"
       : state.filter === "pokladna" ? d.uhrada === "pokladna"
-        : state.filter === "bez" ? !(d.files || []).length : true);
+        : state.filter === "bez" ? needsFile(d) : true);
 
   const byCat = new Map();
   for (const d of list) byCat.set(d.kategorie || FALLBACK_CATEGORY, (byCat.get(d.kategorie || FALLBACK_CATEGORY) || 0) + Number(d.kolik));
@@ -111,6 +35,7 @@ async function viewDoklady(month) {
           <span><span class="dot pokladna"></span>pokladna <b class="num">${f.kc(t.pokladna)}</b></span>
         </div>
       </div>
+      ${await kontrolaLine(month)}
       ${gaps.length ? `<p class="alert"><span class="dot pend"></span>v číslování chybí ${gaps.join(", ")}</p>` : ""}
       ${dupNums.length ? `<p class="alert err"><span class="dot karta"></span>stejné číslo má víc dokladů: ${dupNums.join(", ")}</p>` : ""}
       <div class="seg-filter" role="tablist">
@@ -122,7 +47,7 @@ async function viewDoklady(month) {
           <span class="no">${d.num}</span>
           <div class="t">
             <div class="name">${esc(d.co)}</div>
-            <div class="meta">${f.dateShort(d.kdy)} · ${uhradaText(d)}${(d.files || []).length ? "" : ` <span class="pill warn">chybí soubor</span>`}</div>
+            <div class="meta">${f.dateShort(d.kdy)} · ${uhradaText(d)}${d.typ === "vyber" ? ` <span class="pill">výběr hotovosti</span>` : needsFile(d) ? ` <span class="pill warn">chybí soubor</span>` : ""}</div>
           </div>
           <div class="r">${f.kc(d.kolik)}${d.eur ? `<small>${f.eur(d.eur)}</small>` : ""}</div>
         </a>`).join("")}</div>`
@@ -133,37 +58,66 @@ async function viewDoklady(month) {
     </main>
     <div class="cta">
       <button class="btn" data-act="camera">${ICON.camera}vyfotit doklad</button>
-      <button class="btn sec fit" data-act="pick" aria-label="nahrát soubor">${ICON.upload}soubor</button>
+      <button class="btn sec fit" data-act="more" aria-label="další možnosti">${ICON.plus}</button>
     </div>`;
 
   $view.onclick = (e) => {
+    if (e.target.closest("[data-act=more]")) {
+      showSheet([
+        { label: "nahrát soubor (pdf, fotka)", act: () => { state.pendingFor = "doklad"; document.getElementById("pick").click(); } },
+        { label: "doklad bez souboru", act: () => { state.prefill = { kdy: f.today() }; location.hash = "#/novy"; } },
+        { label: "výběr hotovosti z karty", act: () => (location.hash = `#/vyber/${month}`) },
+        { label: "příjem", act: () => (location.hash = `#/prijem/${month}`) },
+        { label: "zápůjčka od společníka", act: () => (location.hash = "#/zapujcka/nova") },
+        { label: "kontrola s výpisem z banky", act: () => (location.hash = `#/kontrola/${month}`) },
+      ]);
+      return;
+    }
     const b = e.target.closest("[data-filter]");
     if (b) { state.filter = b.dataset.filter; viewDoklady(month); }
   };
 }
 
 async function viewNovy() {
-  if (!state.pending.length && state.pendingFor !== "manual") {
+  const pre = state.prefill;
+  if (!state.pending.length && !pre) {
     location.hash = "#/";
     return;
   }
-  const files = state.pending;
+  const files = [...state.pending];
   const [cats, akce, people, all] = await Promise.all([store.categories(), store.akce(), store.people(), store.allDoklady()]);
   const histCat = all.map((d) => ({ co: d.co, value: d.kategorie }));
   const histAkce = all.map((d) => ({ co: d.co, value: d.akce }));
 
   const form = {
-    co: "", kolik: "", eur: "", kdy: f.today(), uhrada: "karta", platil: people[0] || "", pozn: "",
+    co: pre?.co || "", kolik: pre?.kolik ? f.amountInput(pre.kolik) : "", eur: "", kdy: pre?.kdy || f.today(), vs: pre?.vs || "", uhrada: "karta", platil: people[0] || "", pozn: "",
     kategorie: FALLBACK_CATEGORY, katReason: null, katTouched: false,
     akce: "", akceReason: null, akceTouched: false,
     addingKat: false, addingAkce: false,
-    num: await store.nextNumber(monthOf(f.today())), numTouched: false,
+    num: await store.nextNumber(monthOf(pre?.kdy || f.today())), numTouched: false,
     suffixes: files.map((_, i) => (i === 0 ? "" : `str ${i + 1}`)),
     confirmDup: false,
   };
 
-  const firstImg = files.find((x) => x.type.startsWith("image/"));
-  const previewUrl = firstImg ? URL.createObjectURL(firstImg) : null;
+  let previewUrl = null;
+  function updatePreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const firstImg = files.find((x) => x.type.startsWith("image/"));
+    previewUrl = firstImg ? URL.createObjectURL(firstImg) : null;
+  }
+  updatePreview();
+
+  // soubor jde přidat i dodatečně (např. doklad založený z výpisu)
+  const localPick = document.createElement("input");
+  localPick.type = "file";
+  localPick.multiple = true;
+  localPick.onchange = () => {
+    readForm();
+    for (const x of localPick.files) { files.push(x); form.suffixes.push(files.length === 1 ? "" : `str ${files.length}`); }
+    localPick.value = "";
+    updatePreview();
+    render();
+  };
 
   async function recompute() {
     const month = monthOf(form.kdy);
@@ -191,7 +145,7 @@ async function viewNovy() {
         <button type="button" class="back plain" data-act="cancel">${ICON.left}zpět</button>
         <h1 class="title">nový doklad</h1>
       </main>
-      <div class="preview">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="file"><b>${esc(extensionOf(files[0].name, files[0].type))}</b>${esc(files[0].name)}</div>` : `<div class="file">bez souboru</div>`}</div>
+      <div class="preview">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="file"><b>${esc(extensionOf(files[0].name, files[0].type))}</b>${esc(files[0].name)}</div>` : `<div class="file">zatím bez souboru<div class="hrow center mt"><button type="button" class="btn small" data-act="nf-camera">${ICON.camera}vyfotit</button><button type="button" class="btn sec small" data-act="nf-pick">${ICON.upload}soubor</button></div></div>`}</div>
       <main>
         <p class="target">doklad č. <b>${form.num}</b> · ${f.monthLabel(month)} / ${folder.toLowerCase()}<br>${names.map((n) => `<code>${esc(n)}</code>`).join(" ")}</p>
         <form id="f" novalidate>
@@ -289,13 +243,14 @@ async function viewNovy() {
     const rec = await store.addDoklad({
       num: Number(form.num), co: form.co.trim(), kolik, eur: eurVal, kdy: form.kdy,
       uhrada: form.uhrada, platil: form.uhrada === "pokladna" ? form.platil : null,
-      pozn: form.pozn.trim(), kategorie: form.kategorie, akce: form.akce || null, files: fileRecs,
+      pozn: form.pozn.trim(), kategorie: form.kategorie, akce: form.akce || null, files: fileRecs, vs: form.vs || null,
     });
     if (form.katTouched) await store.learnCategory(rec.co, rec.kategorie);
     if (form.akceTouched && rec.akce) await store.learnAkce(rec.co, rec.akce);
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     state.pending = [];
-    state.lastSaved = { rec, folder };
+    state.lastSaved = { rec, folder, back: pre?.back || null };
+    state.prefill = null;
     location.hash = "#/hotovo";
   }
 
@@ -352,11 +307,13 @@ async function viewNovy() {
     if (b.dataset.uhrada) { readForm(); form.uhrada = b.dataset.uhrada; render(); }
     if (b.dataset.platil) { readForm(); form.platil = b.dataset.platil; render(); }
     if (b.dataset.act === "save") save();
+    if (b.dataset.act === "nf-camera") { localPick.accept = "image/*"; localPick.capture = "environment"; localPick.click(); }
+    if (b.dataset.act === "nf-pick") { localPick.accept = "image/*,application/pdf"; localPick.removeAttribute("capture"); localPick.click(); }
     if (b.dataset.act === "new-kat") addNew("kat");
     if (b.dataset.act === "new-akce") addNew("akce");
     if (b.dataset.act === "cancel-kat") { readForm(); form.addingKat = false; render(); }
     if (b.dataset.act === "cancel-akce") { readForm(); form.addingAkce = false; render(); }
-    if (b.dataset.act === "cancel") { state.pending = []; history.length > 1 ? history.back() : (location.hash = "#/"); }
+    if (b.dataset.act === "cancel") { state.pending = []; state.prefill = null; history.length > 1 ? history.back() : (location.hash = "#/"); }
   };
 }
 
@@ -373,7 +330,7 @@ function viewHotovo() {
       ${store.mode === "demo" ? `<div class="msg warn">zkušební režim: nic se neposlalo na disk ani do tabulky, zůstalo to jen v tomhle telefonu.</div>` : ""}
     </main>
     <div class="cta">
-      <a class="btn sec" href="#/doklady/${rec.month}">hotovo</a>
+      <a class="btn sec" href="${s.back || `#/doklady/${rec.month}`}">hotovo</a>
       <button class="btn" data-act="camera">${ICON.camera}další</button>
     </div>`;
   $view.onclick = null;
@@ -443,16 +400,18 @@ async function viewPrijmy(month) {
 
 async function viewPrijem(month) {
   const akce = await store.akce();
-  const kdy = month === monthOf(f.today()) ? f.today() : `${month}-01`;
+  const pre = state.prefill;
+  state.prefill = null;
+  const kdy = pre?.kdy || (month === monthOf(f.today()) ? f.today() : `${month}-01`);
   let file = null;
   $view.innerHTML = h`
     <main>
       <a class="back" href="#/prijmy/${month}">${ICON.left}příjmy</a>
       <h1 class="title">nový příjem</h1>
       <form id="pf" novalidate>
-        <div class="field"><label for="co">za co</label><input id="co" placeholder="např. partnerství, tržby e-shop" autocomplete="off"></div>
+        <div class="field"><label for="co">za co</label><input id="co" placeholder="např. partnerství, tržby e-shop" autocomplete="off" value="${esc(pre?.co || "")}"></div>
         <div class="row2">
-          <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" inputmode="decimal" placeholder="0,00"></div>
+          <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" inputmode="decimal" placeholder="0,00" value="${pre?.kolik ? f.amountInput(pre.kolik) : ""}"></div>
           <div class="field"><label for="kdy">kdy přišlo</label><input id="kdy" type="date" value="${kdy}"></div>
         </div>
         <div class="field"><label for="akce">akce</label><select id="akce"><option value="">bez akce</option>${akce.map((a) => `<option>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová akce…</option></select>
@@ -503,29 +462,46 @@ async function viewPrijem(month) {
     const files = file ? [{ name: incomeFileName(m, num, extensionOf(file.name, file.type)), mime: file.type, size: file.size }] : [];
     await store.addPrijem({ co, kolik, kdy: date, akce: [NEW, ""].includes(document.getElementById("akce").value) ? null : document.getElementById("akce").value, pozn: document.getElementById("pozn").value.trim(), files });
     toast("příjem uložen");
-    location.hash = `#/prijmy/${m}`;
+    location.hash = pre?.back || `#/prijmy/${m}`;
   };
 }
 
 async function viewVyrovnani() {
-  const all = await store.allDoklady();
+  const [all, paid] = await Promise.all([store.allDoklady(), store.proplaceno()]);
   const months = settlement(all);
-  const totals = settlementTotals(all);
+  const isPaid = (month, who) => paid.find((p) => p.month === month && p.who === who);
+  // dluh = vše z pokladny, co ještě není proplacené
+  const owed = new Map();
+  for (const m of months) for (const p of m.people) if (!isPaid(m.month, p.who)) owed.set(p.who, (owed.get(p.who) || 0) + p.total);
+  const totals = settlementTotals(all).map((t) => ({ who: t.who, total: owed.get(t.who) || 0 }));
   $view.innerHTML = h`
     <main>
       <h1 class="title">vyrovnání</h1>
-      <p class="lead">kolik kdo zaplatil ze svého (pokladna). tolik mu firma dluží, dokud se nevyrovnáte.</p>
-      ${totals.length ? `<div class="people">${totals.map((p) => `<div class="person"><small>${esc(p.who)}</small><b>${f.kc(p.total)}</b></div>`).join("")}</div>` : ""}
+      <p class="lead">kolik kdo zaplatil ze svého (pokladna) a firma mu to ještě neproplatila.</p>
+      ${totals.length ? `<div class="people">${totals.map((p) => `<div class="person"><small>${esc(p.who)} · dlužíme</small><b>${f.kc(p.total)}</b></div>`).join("")}</div>` : ""}
       ${months.length ? months.map((m) => h`
         <section class="card settle">
           <h2><a href="#/doklady/${m.month}">${f.monthLabel(m.month)}</a> <span class="num">${f.kc(m.total)}</span></h2>
-          ${m.people.map((p) => h`<details>
-            <summary><span><span class="dot pokladna"></span>${esc(p.who)} <span class="muted">· ${f.plural(p.items.length, "doklad", "doklady", "dokladů")}</span></span><b>${f.kc(p.total)}</b></summary>
+          ${m.people.map((p) => {
+            const pd = isPaid(m.month, p.who);
+            return h`<details>
+            <summary><span><span class="dot ${pd ? "" : "pokladna"}"></span>${esc(p.who)} <span class="muted">· ${f.plural(p.items.length, "doklad", "doklady", "dokladů")}</span>${pd ? ` <span class="pill">proplaceno ${f.dateShort(pd.kdy)}</span>` : ""}</span><b class="${pd ? "muted" : ""}">${f.kc(p.total)}</b></summary>
             <ul>${p.items.sort((a, b) => a.num - b.num).map((d) => `<li><a href="#/doklad/${esc(d.id)}">${d.num} · ${esc(d.co)}</a><span class="num">${f.kc(d.kolik)}</span></li>`).join("")}</ul>
-          </details>`).join("")}
+            ${pd ? `<button class="btn ghost small" data-unpaid="${esc(m.month)}|${esc(p.who)}">vrátit zpět na neproplaceno</button>`
+              : `<button class="btn sec small mb" data-paid="${esc(m.month)}|${esc(p.who)}|${p.total}">označit jako proplacené</button>`}
+          </details>`;
+          }).join("")}
         </section>`).join("") : `<div class="empty">nikdo zatím nic neplatil ze svého. krása.</div>`}
     </main>`;
-  $view.onclick = null;
+  $view.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.paid) { const [m, who, total] = b.dataset.paid.split("|"); await store.markProplaceno(m, who, Number(total)); toast(`${who}: ${f.monthLabel(m)} proplaceno`); }
+    if (b.dataset.unpaid) { const [m, who] = b.dataset.unpaid.split("|"); await store.unmarkProplaceno(m, who); }
+    const open = [...document.querySelectorAll(".settle details")].map((d) => d.open);
+    await viewVyrovnani();
+    document.querySelectorAll(".settle details").forEach((d, i) => (d.open = open[i]));
+  };
 }
 
 async function viewNastaveni() {
@@ -579,7 +555,9 @@ async function route() {
   window.scrollTo(0, 0);
   // každá obrazovka si nastaví vlastní obsluhu, staré se zahodí
   $view.onclick = $view.oninput = $view.onchange = $view.onkeydown = null;
-  document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("on", a.dataset.page === (page || "doklady")));
+  const menuPage = { zapujcka: "zapujcky", prijem: "prijmy", doklad: "doklady", novy: "doklady", vyber: "doklady" }[page] || page || "doklady";
+  document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("on", a.dataset.page === menuPage));
+  document.getElementById("sheet")?.remove();
   switch (page) {
     case "novy": return viewNovy();
     case "hotovo": return viewHotovo();
@@ -587,6 +565,10 @@ async function route() {
     case "prijmy": return viewPrijmy(valid(arg));
     case "prijem": return viewPrijem(valid(arg));
     case "vyrovnani": return viewVyrovnani();
+    case "kontrola": return viewKontrola(valid(arg));
+    case "vyber": return viewVyber(valid(arg));
+    case "zapujcky": return viewZapujcky();
+    case "zapujcka": return arg === "nova" ? viewZapujckaNova() : viewZapujcka(decodeURIComponent(arg));
     case "nastaveni": return viewNastaveni();
     default: return viewDoklady(valid(arg));
   }

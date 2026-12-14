@@ -44,5 +44,12 @@ export function demoData() {
     { id: "demo-p3", month: m0, num: 1, co: "YouTube výplata", kolik: 6210, kdy: d(m0, 3), akce: null, pozn: "", files: [] },
   ];
 
-  return { doklady, prijmy, people: ["Michal", "Martin", "Václav"] };
+  const zapujcky = [
+    { id: "demo-z1", month: m1, num: 1, who: "Martin", kolik: 50000, kdy: d(m1, 5), pozn: "na výrobu merche",
+      files: [{ name: `${m1}_Z01_smlouva.pdf`, mime: "application/pdf" }],
+      splatky: [{ id: "s1", kolik: 20000, kdy: d(m1, 27) }] },
+    { id: "demo-z2", month: m0, num: 1, who: "Václav", kolik: 30000, kdy: d(m0, 2), pozn: "", files: [], splatky: [] },
+  ];
+
+  return { doklady, prijmy, zapujcky, people: ["Michal", "Martin", "Václav"] };
 }
