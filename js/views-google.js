@@ -100,6 +100,11 @@ export async function handleGoogleClick(e, rerender) {
       msg(`hotovo, upravené měsíční listy: ${n}. hodnoty se nezměnily, jen barvy a písmo.`, "ok");
       return true;
     }
+    if (act === "neresit") {
+      await store.setNeresit(b.dataset.month, b.dataset.on === "1");
+      document.querySelector("[data-g=diag]")?.click();
+      return true;
+    }
     if (b.dataset.fix) {
       await store.fixSum(b.dataset.fix);
       msg("součet opravený. pouštím kontrolu znovu…", "ok");
@@ -114,19 +119,19 @@ export async function handleGoogleClick(e, rerender) {
       const lines = d.months.map((m) => {
         if (!m.ok) return `<div><span>${esc(m.title)}</span><b>${esc(m.err || "nenašla hlavičku (fa / Co / Kolik)")}</b></div>`;
         const d0 = m.celkem !== null ? m.celkem - m.sum : 0;
-        const byLoans = m.skipped && Math.abs(d0 - m.skippedSum) < 0.5; // Celkem v tabulce počítá i řádky bez čísla
-        const diff = m.celkem !== null && Math.abs(d0) > 0.5 && !byLoans;
+        const diff = m.celkem !== null && Math.abs(d0) > 0.5;
+        const problem = diff || m.outside.length > 0 || m.headerIn;
         const extra = [
           m.celkem !== null ? `v tabulce Celkem ${kc(m.celkem)}` : "bez řádku Celkem",
-          m.skipped ? `${m.skipped} řádků bez čísla (${kc(m.skippedSum)}) nepočítám${byLoans ? ", tabulka je v Celkem má, proto rozdíl" : ""}` : "",
-          m.hasNum === false ? "list nemá čísla dokladů, beru každý řádek s částkou" : "",
-          m.outside.length ? `Celkem v tabulce nepočítá doklady na řádcích ${m.outside.join(", ")}` : "",
-          m.headerIn ? "Celkem v tabulce sčítá i hlavičku" : "",
+          m.outside.length ? `${m.outside.length} ${m.outside.length === 1 ? "řádek" : "řádky"} pod/mimo Celkem (${kc(m.mimoSum)}), v appce je ukazuju zvlášť: řádek ${m.outside.join(", ")}` : "",
+          m.headerIn ? "součet v tabulce začíná hlavičkou" : "",
           diff && m.formula ? `vzorec Celkem: ${esc(m.formula)}` : "",
-          m.std || m.hasNum === false ? "" : `sloupce: ${esc(m.head)}`,
         ].filter(Boolean).join(" · ");
-        const fix = m.fixable ? `<br><button class="btn sec small mt" data-g="fix" data-fix="${m.month}">opravit součet Celkem v tabulce</button>` : "";
-        return `<div><span>${esc(m.title)}</span><b>${m.rows} dokladů · ${kc(m.sum)}${diff ? ` <span class="dot pend"></span>` : ""}<br><small class="muted">${extra}</small>${fix}</b></div>`;
+        const acts = !problem ? ""
+          : m.neresit ? `<br><small class="muted">neřešíš</small> <button class="btn ghost small" data-g="neresit" data-month="${m.month}" data-on="0">vrátit</button>`
+            : `<br><span class="hrow wrap mt">${m.fixable ? `<button class="btn sec small" data-g="fix" data-fix="${m.month}">opravit</button>` : ""}<button class="btn ghost small" data-g="neresit" data-month="${m.month}" data-on="1">neřešit</button></span>`;
+        const dot = problem && !m.neresit ? ` <span class="dot pend"></span>` : "";
+        return `<div><span>${esc(m.title)}</span><b>${kc(m.sum)}${dot}<br><small class="muted">${extra}</small>${acts}</b></div>`;
       }).join("");
       el.innerHTML = h`<div class="facts flat mt">${lines || `<div><span>měsíční listy</span><b>žádné nenalezeny</b></div>`}</div>
         ${d.other.length ? `<p class="muted small mt">ostatní listy (appka je nečte jako měsíce): ${esc(d.other.join(", "))}</p>` : ""}`;

@@ -221,3 +221,6 @@ body.no-scroll { overflow: hidden; }
 .row.tap:active { background: #fafafa; }
 .google .top .mode { display: none; }
 .facts.flat { padding: 0; background: none; }
+
+/* výběr „kdo“ v řádku (načtení zápůjček) */
+.acts select { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line, #ddd); border-radius: 999px; background: transparent; color: inherit; }

@@ -1,5 +1,5 @@
 // Práce s měsíčním listem účetní tabulky (čistá logika, bez sítě).
-// Sloupce: A fa, B Co, C Kolik, D EUR, E Kdo, F Kdy, G poznámka, H Kategorie, I Akce.
+// Sloupce: A fa, B Co, C Kolik, D EUR, E Kdo, F Kdy, G kategorie (Michalovo „označení“), H poznámka, I akce.
 
 const low = (v) => String(v ?? "").trim().toLowerCase();
 
@@ -11,10 +11,10 @@ const HEADS = {
   kdo: ["kdo", "platba", "úhrada", "jak"],
   kdy: ["kdy", "datum"],
   pozn: ["poznámka", "pozn", "pozn.", "poznamka"],
-  kategorie: ["kategorie", "kat", "kat."],
+  kategorie: ["kategorie", "kat", "kat.", "označení"],
   akce: ["akce", "projekt"],
 };
-export const STD_COLS = { num: 0, co: 1, kolik: 2, eur: 3, kdo: 4, kdy: 5, pozn: 6, kategorie: 7, akce: 8 };
+export const STD_COLS = { num: 0, co: 1, kolik: 2, eur: 3, kdo: 4, kdy: 5, kategorie: 6, pozn: 7, akce: 8 };
 
 /**
  * Najde řádek s hlavičkou a řádek "Celkem" (indexy od 0) a sloupce podle názvů v hlavičce.
@@ -106,6 +106,8 @@ export function scanMonthRows(values, layout, month) {
       if (!inSum(i)) { skipped.push({ row: i, kolik: k, co: String(r[c.co] ?? "").trim() }); continue; }
       n = null;
     }
+    // doklad, který vzorec Celkem nesčítá (např. osobní náklady pod součtem): appka ho ukáže zvlášť a nepočítá
+    const mimo = !inSum(i);
     const kdoRaw = String(r[c.kdo] ?? "");
     const kdo = low(kdoRaw);
     const pokl = kdo.startsWith("pokladna") || kdo.startsWith("hotov");
@@ -124,6 +126,7 @@ export function scanMonthRows(values, layout, month) {
       akce: String(r[c.akce] ?? "").trim() || null,
       row: i,
       ...(layout.hasNum === false || n === null ? { bezCisla: true } : {}),
+      ...(mimo ? { mimo: true } : {}),
     });
   }
   return { rows: out, skipped };
@@ -141,8 +144,8 @@ export function rowValues(d, link, sep = ",") {
     d.eur ? Number(d.eur) : "-",
     kdo,
     d.kdy, // ISO datum Sheets převede na datum
-    d.pozn || "",
     d.kategorie || "",
+    d.pozn || "",
     d.akce || "",
   ];
 }

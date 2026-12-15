@@ -155,6 +155,7 @@ export function findDuplicates(doklady, { kolik, kdy }, ignoreId = null) {
 export function monthTotals(dokladyInMonth) {
   const t = { karta: 0, pokladna: 0, celkem: 0 };
   for (const d of dokladyInMonth) {
+    if (d.mimo) continue; // tabulka ho v Celkem nemá
     const k = Number(d.kolik) || 0;
     t[d.uhrada === "pokladna" ? "pokladna" : "karta"] += k;
     t.celkem += k;
@@ -169,7 +170,7 @@ export function monthTotals(dokladyInMonth) {
 export function settlement(doklady) {
   const byMonth = new Map();
   for (const d of doklady) {
-    if (d.uhrada !== "pokladna") continue;
+    if (d.uhrada !== "pokladna" || d.mimo) continue; // osobní náklady firma nevrací
     const m = d.month || monthOf(d.kdy);
     if (!byMonth.has(m)) byMonth.set(m, new Map());
     const who = d.platil || "neuvedeno";
@@ -191,7 +192,7 @@ export function settlement(doklady) {
 export function settlementTotals(doklady) {
   const m = new Map();
   for (const d of doklady) {
-    if (d.uhrada !== "pokladna") continue;
+    if (d.uhrada !== "pokladna" || d.mimo) continue; // osobní náklady firma nevrací
     const who = d.platil || "neuvedeno";
     m.set(who, (m.get(who) || 0) + (Number(d.kolik) || 0));
   }

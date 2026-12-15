@@ -11,7 +11,7 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 
 ## Rozhodnutí (přebíjí docs/ZADANI.md)
 - Název souboru: `RRRR-MM_NN.ext` (`2026-11_07.pdf`), další soubor ke stejnému dokladu `2026-11_07_finální faktura.pdf`. Číslování jedna řada za měsíc přes Kartu i Pokladnu.
-- Měsíční listy: A fa, B Co, C Kolik, D EUR, E Kdo, F Kdy, G poznámka, **H Kategorie, I Akce**. Každý řádek má odkaz na soubor na Disku.
+- Měsíční listy: A fa, B Co, C Kolik, D EUR, E Kdo, F Kdy, **G kategorie, H poznámka, I akce** (Michal 2026-12-15: kategorie do G). Každý řádek má odkaz na soubor na Disku.
 - Pokladna = někdo platil ze svého, appka se ptá kdo (seznam v Nastavení). Obrazovka **Vyrovnání** v menu + list Vyrovnání v tabulce.
 - **Příjmy** se zadávají taky v appce.
 - Účetní i společníci mají jednu společnou tabulku. Vše se aktualizuje automaticky, žádný export. Master sheet měnit jen po dohodě s Michalem.

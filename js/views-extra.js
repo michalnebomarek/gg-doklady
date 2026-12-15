@@ -293,6 +293,7 @@ export async function viewZapujcky() {
             ${rest > 0 ? `<div class="acts"><button class="chip" data-repaid="${esc(z.id)}">vráceno</button></div>` : ""}</div>
           <div class="r">${f.kc(z.kolik)}</div></div>`;
       }).join("")}</div>` : `<div class="empty">žádné zápůjčky. firma žije z vlastního.</div>`}
+      ${store.findLoanRows ? `<p class="mt"><a class="btn sec small" href="#/zapujcky/nacist">načíst zápůjčky z měsíčních listů</a></p>` : ""}
     </main>
     <div class="cta"><a class="btn" href="#/zapujcka/nova">nová zápůjčka</a></div>`;
   $view.onclick = async (e) => {
@@ -410,5 +411,57 @@ export async function viewZapujcka(id) {
       toast("vrácení zapsáno");
       viewZapujcka(id);
     }
+  };
+}
+
+/** Načtení zápůjček zapsaných dřív v měsíčních listech. Michal každý řádek zkontroluje. */
+export async function viewZapujckyImport() {
+  $view.innerHTML = `<main><a class="back" href="#/zapujcky">${ICON.left}zápůjčky</a><h1 class="title">načíst z měsíčních listů</h1><p class="muted">hledám v listech řádky se slovy zápůjčka, půjčka, vklad, vrácení…</p></main>`;
+  const items = (await store.findLoanRows()).map((x) => ({ ...x, on: true }));
+  const people = await store.people();
+  const render = () => {
+    const owe = new Map();
+    for (const it of items.filter((x) => x.on)) owe.set(it.who || "?", (owe.get(it.who || "?") || 0) + (it.typ === "zápůjčka" ? it.kolik : -it.kolik));
+    const total = [...owe.values()].reduce((a, b) => a + b, 0);
+    $view.innerHTML = h`<main>
+      <a class="back" href="#/zapujcky">${ICON.left}zápůjčky</a>
+      <h1 class="title">načíst z měsíčních listů</h1>
+      ${items.length ? h`<p class="lead">zkontroluj typ a kdo. měsíční listy se nemění, řádky se jen přepíšou do listu Zápůjčky.</p>
+        <div class="summary"><div class="total num">${f.kc(total)} <small>· firma by dlužila</small></div>
+          <div class="split">${[...owe].map(([w, v]) => `<span>${esc(w)} <b class="num">${f.kc(v)}</b></span>`).join("")}</div></div>
+        <div class="list">${items.map((it, i) => h`<div class="row">
+          <div class="t"><div class="name">${esc(it.co)}</div>
+            <div class="meta">${esc(it.title)} · řádek ${it.row} · ${f.date(it.kdy)}</div>
+            <div class="acts">
+              <button class="chip ${it.on ? "on" : ""}" data-i="${i}" data-k="on">${it.on ? "načíst" : "vynechat"}</button>
+              <button class="chip" data-i="${i}" data-k="typ">${it.typ}</button>
+              <select data-i="${i}" data-k="who"><option value="">kdo?</option>${people.map((p) => `<option ${p === it.who ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
+            </div></div>
+          <div class="r">${f.kc(it.kolik)}</div></div>`).join("")}</div>`
+        : `<div class="empty">v měsíčních listech jsem žádné další zápůjčky nenašel.</div>`}
+    </main>
+    ${items.length ? `<div class="cta"><button class="btn" data-act="import">načíst vybrané</button></div>` : ""}`;
+  };
+  render();
+  $view.onclick = async (e) => {
+    const b = e.target.closest("[data-k]");
+    if (b && b.tagName === "BUTTON") {
+      const it = items[Number(b.dataset.i)];
+      if (b.dataset.k === "on") it.on = !it.on;
+      if (b.dataset.k === "typ") it.typ = it.typ === "zápůjčka" ? "vrácení" : "zápůjčka";
+      return render();
+    }
+    if (e.target.closest("[data-act=import]")) {
+      const sel = items.filter((x) => x.on);
+      if (sel.some((x) => !x.who)) return toast("u každého řádku vyber, kdo půjčil");
+      e.target.closest("button").textContent = "načítám…";
+      await store.importLoans(sel);
+      toast(`načteno ${sel.length} řádků`);
+      location.hash = "#/zapujcky";
+    }
+  };
+  $view.onchange = (e) => {
+    const sEl = e.target.closest("select[data-k=who]");
+    if (sEl) { items[Number(sEl.dataset.i)].who = sEl.value; render(); }
   };
 }

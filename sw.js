@@ -1,6 +1,6 @@
 // Service worker: appka funguje i bez signálu. Ukládá jen vlastní soubory appky,
 // žádná data dokladů. Při nové verzi změň VERSION (stejně jako v js/version.js).
-const VERSION = "0.5.8";
+const VERSION = "0.5.9";
 const CACHE = `gg-doklady-${VERSION}`;
 const FILES = [
   "./", "index.html", "manifest.webmanifest",

@@ -7,7 +7,7 @@ import {
 import { FALLBACK_CATEGORY } from "./defaults.js";
 import { findPaymentQR, pdfPreview } from "./qr.js";
 import { editPhoto, imagesToPdf } from "./photo.js";
-import { kontrolaLine, otherPaymentActions, pendingPayments, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky } from "./views-extra.js";
+import { kontrolaLine, otherPaymentActions, pendingPayments, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky, viewZapujckyImport } from "./views-extra.js";
 import { chooseMonthFolders, googleSection, googleStarted, handleGoogleClick, viewConnect } from "./views-google.js";
 import { isConnected } from "./google.js";
 import { $view, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
@@ -15,11 +15,13 @@ import { $view, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, 
 // ---------- obrazovky ----------
 
 async function viewDoklady(month) {
-  const list = await store.doklady(month);
+  const all = await store.doklady(month);
+  const list = all.filter((d) => !d.mimo);
+  const mimo = all.filter((d) => d.mimo);
   const waiting = await pendingPayments(month);
   const t = monthTotals(list);
-  const gaps = numberGaps(list);
-  const dupNums = duplicateNumbers(list);
+  const gaps = numberGaps(all);
+  const dupNums = duplicateNumbers(all);
   const needsFile = (d) => d.typ !== "vyber" && !d.fromSheet && !(d.files || []).length;
   const noFile = list.filter(needsFile);
   const shown = list.filter((d) =>
@@ -67,6 +69,12 @@ async function viewDoklady(month) {
           <div class="r">${f.kc(d.kolik)}${d.eur ? `<small>${f.eur(d.eur)}</small>` : ""}</div>
         </a>`).join("")}</div>`
         : `<div class="empty">zatím tu nic není.<br>vyfoť první účtenku a ať to máme z krku.</div>`}
+      ${mimo.length ? h`<h2 class="section-h mt">mimo součet v tabulce · ${f.kc(mimo.reduce((a, d) => a + Number(d.kolik), 0))}</h2>
+        <p class="muted small">tyhle řádky v listu jsou, ale „Celkem“ je nesčítá (třeba osobní náklady). do součtu měsíce je nepočítám.</p>
+        <div class="list">${mimo.map((d) => h`<a class="row" href="#/doklad/${esc(d.id)}">
+          <span class="no">${d.num ?? "–"}</span>
+          <div class="t"><div class="name">${esc(d.co)}</div><div class="meta">${f.dateShort(d.kdy)} · ${uhradaText(d)}</div></div>
+          <div class="r">${f.kc(d.kolik)}</div></a>`).join("")}</div>` : ""}
       ${list.length ? h`<details class="card mt"><summary>podle kategorií</summary>
         <table class="kvlist">${[...byCat].sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${f.kc(v)}</td></tr>`).join("")}</table>
       </details>` : ""}
@@ -243,6 +251,13 @@ async function viewNovy() {
               <button type="button" class="${form.uhrada === "pokladna" ? "on" : ""}" data-uhrada="pokladna"><span class="dot pokladna"></span>pokladna</button>
             </div>
           </div>
+          <div class="field"><span class="lbl">patří firmě?</span>
+            <div class="choice">
+              <button type="button" class="${form.osobni ? "" : "on"}" data-osobni="0">firemní</button>
+              <button type="button" class="${form.osobni ? "on" : ""}" data-osobni="1">osobní / mimo firmu</button>
+            </div>
+            ${form.osobni ? `<p class="muted small">zapíšu ho do listu pod firemní řádky, mimo součet Celkem.</p>` : ""}
+          </div>
           ${form.uhrada === "pokladna" ? h`<div class="field"><span class="lbl">kdo platil ze svého</span>
             <div class="choice">${people.map((p) => `<button type="button" class="${form.platil === p ? "on" : ""}" data-platil="${esc(p)}">${esc(p)}</button>`).join("")}</div>
           </div>` : ""}
@@ -333,6 +348,7 @@ async function viewNovy() {
       num: Number(form.num), co: form.co.trim(), kolik, eur: eurVal, kdy: form.kdy,
       uhrada: form.uhrada, platil: form.uhrada === "pokladna" ? form.platil : null,
       pozn: form.pozn.trim(), kategorie: form.kategorie, akce: form.akce || null, files: fileRecs, vs: form.vs || null,
+      ...(form.osobni ? { osobni: true, mimo: true } : {}),
       blobs: saveFiles,
     }).catch((err) => {
       warn.innerHTML = `<div class="msg err">uložení se nepovedlo: ${esc(err.message)}</div>`;
@@ -402,6 +418,7 @@ async function viewNovy() {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.dataset.uhrada) { readForm(); form.uhrada = b.dataset.uhrada; render(); }
+    if (b.dataset.osobni) { readForm(); form.osobni = b.dataset.osobni === "1"; render(); }
     if (b.dataset.platil) { readForm(); form.platil = b.dataset.platil; render(); }
     if (b.dataset.act === "save") save();
     if (b.dataset.merge) { readForm(); form.merge = b.dataset.merge === "1"; render(); }
@@ -672,7 +689,7 @@ async function route() {
     case "vyrovnani": return viewVyrovnani();
     case "kontrola": return viewKontrola(valid(arg));
     case "vyber": return viewVyber(valid(arg));
-    case "zapujcky": return viewZapujcky();
+    case "zapujcky": return arg === "nacist" && store.findLoanRows ? viewZapujckyImport() : viewZapujcky();
     case "zapujcka": return arg === "nova" ? viewZapujckaNova() : viewZapujcka(decodeURIComponent(arg));
     case "nastaveni": return viewNastaveni();
     default: return viewDoklady(valid(arg));
