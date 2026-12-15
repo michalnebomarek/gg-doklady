@@ -49,7 +49,7 @@ async function viewDoklady(month) {
           <span><span class="dot pokladna"></span>pokladna <b class="num">${f.kc(t.pokladna)}</b></span>
         </div>
       </div>
-      ${fakturyHtml(faktury, bal)}
+      ${fakturyHtml(faktury)}
       ${await kontrolaLine(month)}
       ${gaps.length ? `<p class="alert"><span class="dot pend"></span>v číslování chybí ${gaps.join(", ")}</p>` : ""}
       ${dupNums.length ? `<p class="alert err"><span class="dot karta"></span>stejné číslo má víc dokladů: ${dupNums.join(", ")}</p>` : ""}
