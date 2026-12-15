@@ -223,11 +223,13 @@ body.no-scroll { overflow: hidden; }
 .facts.flat { padding: 0; background: none; }
 
 /* výběr „kdo“ v řádku (načtení zápůjček) */
-.acts select { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line, #ddd); border-radius: 999px; background: transparent; color: inherit; }
+.acts select { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--c-line); border-radius: 999px; background: transparent; color: inherit; }
 
 /* celkový přehled */
 .overview { width: 100%; margin-top: var(--sp-3, 12px); }
-.overview th { text-align: right; font-weight: 500; color: var(--muted, #888); font-size: 13px; }
+.overview th { text-align: right; font-weight: 500; color: var(--c-muted); font-size: 13px; }
 .overview td.num { text-align: right; white-space: nowrap; }
 .scroll-x { overflow-x: auto; }
 .scroll-x td { white-space: nowrap; padding-right: 12px; }
+
+.menu-sep { border: 0; border-top: 1px solid var(--c-line); margin: 6px 0; width: 100%; }

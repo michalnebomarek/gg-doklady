@@ -84,3 +84,30 @@ test("starší list úplně bez čísel dokladů", () => {
   assert.equal(rows[1].platil, "Martin");
   assert.equal(skipped.length, 0);
 });
+
+test("příjmy z Master sheetu", () => {
+  const raw = [
+    ["Master sheet"],
+    ["Příjmy", ""],
+    ["Tour de France 2026", 3000],
+    ["Klient A", 1000],
+    ["Klient B", 2000],
+    ["Winter season", ""],
+    ["Kemp Mallorca", "1 500"],
+    ["Zápůjčky", ""],
+    ["Martin", 50000],
+    ["Merch", ""],
+    ["Dresy", 700],
+    ["Celkem", 7200],
+    ["Náklady", ""],
+    ["Benzín", 999],
+  ];
+  const formulas = raw.map((r) => [r[0], r[1]]);
+  formulas[2][1] = "=SUM(B4:B5)";
+  formulas[11][1] = "=SUM(B3:B11)";
+  const it = S.parseMasterIncome(raw, formulas);
+  assert.deepEqual(it.map((x) => [x.co, x.kolik, x.kategorie]), [
+    ["Klient A", 1000, "Tour de France"], ["Klient B", 2000, "Tour de France"],
+    ["Kemp Mallorca", 1500, "Winter season"], ["Dresy", 700, "Ostatní"],
+  ]);
+});

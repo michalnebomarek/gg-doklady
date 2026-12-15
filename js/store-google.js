@@ -12,7 +12,7 @@ import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
 import { learn, monthOf, nextNumber } from "./logic.js";
-import { cellDate, findLayout, fstr, nextFromRows, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
+import { cellDate, findLayout, fstr, nextFromRows, parseMasterIncome, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
 
 const LOG = "_appka";
 const MONTHS = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
@@ -429,6 +429,14 @@ export class GoogleStore {
     const out = [];
     for (const m of [...months].sort()) out.push(...(await this.doklady(m)));
     return out;
+  }
+
+  /** Dřívější příjmy z Michalova Master sheetu (jen čtení, živě, nic se nekopíruje). */
+  async masterIncome() {
+    const t = [...this.sheets.keys()].find((x) => /^master/i.test(x.trim()));
+    if (!t) return { sheet: null, items: [] };
+    const [raw, formulas] = await Promise.all([G.getValues(this.sid, G.rng(t, "A1:B500")), G.getFormulas(this.sid, G.rng(t, "A1:B500"))]);
+    return { sheet: t, items: parseMasterIncome(raw, formulas) };
   }
 
   /** Cizí list (např. Michalův „Vyrovnání“) jen ke čtení: hodnoty jako text a jako čísla. */

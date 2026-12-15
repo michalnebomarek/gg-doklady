@@ -151,6 +151,39 @@ export function scanMonthRows(values, layout, month, opts = {}) {
   return { rows: out, skipped };
 }
 
+/**
+ * Příjmy z Michalova Master sheetu (jen čtení): zdroj ve sloupci A, částka v B.
+ * Nadpisy (řádek s textem a bez částky, nebo se součtem) určují kategorii:
+ * Tour de France, Winter season, ostatní nadpisy = Ostatní. Zápůjčky a součty se vynechají.
+ * Začíná u nadpisu „Příjmy“ (když v listu je), končí u nadpisu s náklady / výdaji.
+ */
+export function parseMasterIncome(raw, formulas = []) {
+  const cat = (t) => (/tour\s*de\s*france|tdf/i.test(t) ? "Tour de France" : /winter/i.test(t) ? "Winter season" : "Ostatní");
+  let start = raw.findIndex((r) => /^příjm|^prijm/i.test(String(r?.[0] ?? "").trim()));
+  const items = [];
+  let current = "Ostatní";
+  let skip = false;
+  for (let i = start < 0 ? 0 : start + 1; i < raw.length; i++) {
+    const a = String(raw[i]?.[0] ?? "").trim();
+    const b = raw[i]?.[1];
+    const fb = String(formulas[i]?.[1] ?? "");
+    if (!a) continue;
+    const isSum = /^=\s*(SUM|SUBTOTAL|SUMA)\s*\(/i.test(fb);
+    const amount = typeof b === "number" ? b : num(b);
+    const heading = !Number.isFinite(amount) || String(b ?? "").trim() === "" || isSum;
+    if (heading) {
+      if (start >= 0 && /^(náklad|naklad|výdaj|vydaj)/i.test(a)) break;
+      if (TOTAL_RE.test(a)) continue;
+      skip = LOAN_RE.test(a);
+      current = cat(a);
+      continue;
+    }
+    if (skip || TOTAL_RE.test(a) || LOAN_RE.test(a)) continue;
+    items.push({ co: a, kolik: amount, kategorie: current, row: i + 1 });
+  }
+  return items;
+}
+
 export const fstr = (s) => `"${String(s).replace(/"/g, '""')}"`;
 
 /** Hodnoty řádku pro měsíční list. link = odkaz na soubor (číslo dokladu bude proklik). */

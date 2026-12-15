@@ -48,7 +48,20 @@ function loadScript(src) {
 
 // ---------- přihlášení ----------
 
-let token = null; // { access_token, expires_at }
+// Token platí u Googlu hodinu. Ukládá se jen v tomhle prohlížeči, aby se při znovuotevření
+// appky do hodiny nemuselo znovu přihlašovat. Scope je jen drive.file (soubory appky).
+const TOKEN_KEY = "gg-google-token";
+let token = (() => {
+  try {
+    const t = JSON.parse(localStorage.getItem(TOKEN_KEY));
+    return t && t.expires_at > Date.now() + 60_000 ? t : null;
+  } catch { return null; }
+})();
+
+/** Je uložený platný token (appka se může rovnou spustit bez přihlašovací obrazovky)? */
+export function hasValidToken() {
+  return !!(token && token.expires_at > Date.now() + 60_000);
+}
 let tokenClient = null;
 
 async function getTokenClient() {
@@ -81,7 +94,13 @@ export async function getToken(interactive = false) {
       clearTimeout(closedTimer);
       if (resp.error) return reject(new Error(`přihlášení se nepovedlo (${resp.error})`));
       token = { access_token: resp.access_token, expires_at: Date.now() + Number(resp.expires_in || 3600) * 1000 };
+      try { localStorage.setItem(TOKEN_KEY, JSON.stringify(token)); } catch { /* nevadí */ }
       saveConfig({ signedIn: true });
+      // e-mail účtu jako nápověda pro Google: příště bez výběru účtu
+      if (!loadConfig().email) {
+        fetch(`${DRIVE}/about?fields=user(emailAddress)`, { headers: { Authorization: `Bearer ${resp.access_token}` } })
+          .then((r) => r.json()).then((j) => j?.user?.emailAddress && saveConfig({ email: j.user.emailAddress })).catch(() => {});
+      }
       resolve(token.access_token);
     };
     client.error_callback = (err) => {
@@ -104,7 +123,8 @@ export async function getToken(interactive = false) {
 export function signOut() {
   if (token && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(token.access_token, () => {});
   token = null;
-  saveConfig({ signedIn: false });
+  localStorage.removeItem(TOKEN_KEY);
+  saveConfig({ signedIn: false, email: null });
 }
 
 // ---------- volání API ----------
@@ -128,6 +148,7 @@ export async function api(url, { method = "GET", body, headers = {}, raw = false
   let res = await doFetch(tok);
   if (res.status === 401) {
     token = null;
+    localStorage.removeItem(TOKEN_KEY);
     tok = await getToken(true);
     res = await doFetch(tok);
   }

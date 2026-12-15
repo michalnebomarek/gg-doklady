@@ -85,7 +85,7 @@ export async function handleGoogleClick(e, rerender) {
       msg("načítám tabulku…", "ok");
       await startGoogle();
       toast("připojeno ke googlu");
-      location.hash = "#/";
+      location.hash = "#/prehled";
       return true;
     }
     if (act === "restyle") {
@@ -187,10 +187,21 @@ export async function startGoogle() {
 /** Obrazovka při startu, když je appka napojená, ale ještě nepřihlášená v tomhle sezení. */
 export function viewConnect(next) {
   const cfg = G.loadConfig();
+  if (G.hasValidToken()) {
+    // přihlášení z poslední hodiny ještě platí: rovnou dovnitř
+    $view.innerHTML = `<main class="done"><p class="muted">načítám tabulku…</p></main>`;
+    startGoogle().then(next).catch(() => { started = null; viewConnectScreen(next, cfg); });
+    return;
+  }
+  viewConnectScreen(next, cfg);
+}
+
+function viewConnectScreen(next, cfg) {
   $view.innerHTML = h`
     <main class="done">
       <h1>ahoj</h1>
-      <p>appka je napojená na tabulku <b>${esc(cfg.sheetName || "")}</b>.<br>pro pokračování se přihlas.</p>
+      <p>appka je napojená na tabulku <b>${esc(cfg.sheetName || "")}</b>.<br>pro pokračování se přihlas${cfg.email ? ` (${esc(cfg.email)})` : ""}.</p>
+      <p class="muted small">Google pouští appky bez vlastního serveru jen na hodinu. do hodiny se appka otevře sama, potom stačí jedno klepnutí.</p>
       <div id="g-msg"></div>
     </main>
     <div class="cta col">
