@@ -9,7 +9,7 @@ import { findPaymentQR, pdfPreview } from "./qr.js";
 import { editPhoto, imagesToPdf } from "./photo.js";
 import { kontrolaLine, otherPaymentActions, pendingPayments, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky, viewZapujckyImport } from "./views-extra.js";
 import { personMatch } from "./sheet-logic.js";
-import { chooseMonthFolders, googleSection, googleStarted, handleGoogleClick, viewConnect } from "./views-google.js";
+import { chooseMonthFolders, googleSection, googleStarted, handleGoogleClick, viewConnect, viewSladit } from "./views-google.js";
 import { isConnected } from "./google.js";
 import { $view, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
 
@@ -719,10 +719,17 @@ async function viewVyrovnani() {
     <main>
       <h1 class="title">vyrovnání</h1>
       <p class="lead">kolik kdo zaplatil ze svého (pokladna) a firma mu to ještě neproplatila.</p>
-      ${fromSheet.length ? h`<h2 class="section-h">podle listu Vyrovnání v tabulce</h2>
-        <div class="people">${fromSheet.map((p) => `<div class="person"><small>${esc(p.who)}${p.what ? ` · ${esc(String(p.what).toLowerCase())}` : ""}</small><b>${f.kc(p.kolik)}</b></div>`).join("")}</div>` : ""}
-      <h2 class="section-h">z dokladů od prosince 2026 (pokladna)</h2>
-      ${totals.length ? `<div class="people">${totals.map((p) => `<div class="person"><small>${esc(p.who)} · dlužíme</small><b>${f.kc(p.total)}</b></div>`).join("")}</div>` : ""}
+      ${(() => {
+        // celkem dlužíme = částka ze sloupce J listu Vyrovnání (do listopadu) + neproplacená pokladna od prosince
+        const names = [...new Set([...fromSheet.map((p) => p.who), ...totals.map((t) => t.who), ...people])];
+        const cards = names.map((who) => {
+          const a = fromSheet.find((p) => p.who === who)?.kolik || 0;
+          const b = totals.find((t) => t.who === who)?.total || 0;
+          return `<div class="person"><small>${esc(who)} · dlužíme</small><b>${f.kc(a + b)}</b><small>list Vyrovnání ${f.kc(a)}${b ? ` + od prosince ${f.kc(b)}` : ""}</small></div>`;
+        });
+        return `<div class="people">${cards.join("")}</div>`;
+      })()}
+      <h2 class="section-h">pokladna od prosince 2026</h2>
       ${months.length ? months.map((m) => h`
         <section class="card settle">
           <h2><a href="#/doklady/${m.month}">${f.monthLabel(m.month)}</a> <span class="num">${f.kc(m.total)}</span></h2>
@@ -813,6 +820,7 @@ async function route() {
     case "zapujcky": return arg === "nacist" && store.findLoanRows ? viewZapujckyImport() : viewZapujcky();
     case "zapujcka": return arg === "nova" ? viewZapujckaNova() : viewZapujcka(decodeURIComponent(arg));
     case "nastaveni": return viewNastaveni();
+    case "sladit": return viewSladit();
     default: return viewDoklady(valid(arg));
   }
 }

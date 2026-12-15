@@ -3,13 +3,16 @@ import * as G from "./google.js";
 import { GoogleStore } from "./store-google.js";
 import { monthOf } from "./logic.js";
 import { folderName, monthLabel, today } from "./format.js";
-import { $view, esc, h, setStore, showSheet, store, toast } from "./ui.js";
+import { $view, ICON, esc, h, setStore, showSheet, store, toast } from "./ui.js";
 
 /** Sekce "google" v nastavení. Vrací HTML; obsluhu řeší handleGoogleClick. */
 export function googleSection() {
   const cfg = G.loadConfig();
   if (G.isConnected(cfg) && store.mode === "google") {
-    return h`<section class="card" id="g">
+    return h`${store.db?.sladeno ? "" : `<section class="card"><h2>sladit tabulku s appkou</h2>
+      <p class="small">jednorázově: upraví vzhled měsíčních listů, schová pomocné listy, načte zápůjčky a připraví přehled. hodnoty v měsících ani Master sheet nemění.</p>
+      <a class="btn small mt" href="#/sladit">sladit tabulku</a></section>`}
+    <section class="card" id="g">
       <h2>google disk a tabulka</h2>
       <p><span class="dot pokladna"></span>připojeno</p>
       <div class="facts flat">
@@ -248,4 +251,77 @@ export function chooseMonthFolders(month) {
       { label: "zatím neukládat", act: () => resolve(false) },
     ]);
   });
+}
+
+/** Jedno tlačítko pro sladění tabulky s appkou: nejdřív souhrn, pak průběh. */
+export async function viewSladit() {
+  $view.innerHTML = `<main><a class="back" href="#/nastaveni">${ICON.left}nastavení</a><h1 class="title">sladit tabulku</h1><p class="muted">čtu tabulku a porovnávám s Master sheetem…</p></main>`;
+  if (store.mode !== "google") { $view.innerHTML = `<main><div class="empty">nejdřív se připoj ke googlu.</div></main>`; return; }
+  const pv = await store.syncPreview();
+  const people = await store.people();
+  const loans = pv.loans.map((x) => ({ ...x, on: true }));
+  const render = () => {
+    const owe = new Map();
+    for (const it of loans.filter((x) => x.on)) owe.set(it.who || "?", (owe.get(it.who || "?") || 0) + (it.typ === "zápůjčka" ? it.kolik : -it.kolik));
+    const total = [...owe.values()].reduce((a, b) => a + b, 0);
+    const kc = (n) => n.toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " Kč";
+    $view.innerHTML = h`<main>
+      <a class="back" href="#/nastaveni">${ICON.left}nastavení</a>
+      <h1 class="title">sladit tabulku</h1>
+      <p class="lead">tabulka „${esc(store.title)}“. tohle se stane jedním klepnutím:</p>
+      <ol class="steps">
+        <li>pomocné listy appky na konec tabulky a skryté (viditelné zůstanou Přehled a Zápůjčky)</li>
+        <li>${pv.months} měsíčních listů: žlutá hlavička a řádek Celkem, Kč, data, modré odkazy, popisky Kategorie / Poznámka / Akce do prázdných buněk hlavičky</li>
+        <li>zápůjčky z měsíčních listů do listu Zápůjčky (zkontroluj níž)</li>
+        <li>list Přehled pro společníky</li>
+      </ol>
+      <p class="small">${pv.masterOk ? (pv.bad.length ? `<span class="dot pend"></span>s Master sheetem nesedí: ${pv.bad.map((m) => esc(m)).join(", ")}. doporučuju nejdřív to vyřešit (přehled ukáže kde).` : `<span class="dot pokladna"></span>všechny měsíce sedí s Master sheetem.`) : `<span class="dot pend"></span>Master sheet jsem nepřečetl: ${esc(pv.masterInfo)}`}</p>
+      <p class="muted small">hodnoty v měsíčních listech ani Master sheet se nemění.</p>
+      <h2 class="section-h">zápůjčky · firma by dlužila ${kc(total)}</h2>
+      ${loans.length ? h`<div class="split mb">${[...owe].map(([w, v]) => `<span>${esc(w)} <b class="num">${kc(v)}</b></span>`).join(" ")}</div>
+        <div class="list">${loans.map((it, i) => h`<div class="row">
+          <div class="t"><div class="name">${esc(it.co)}</div>
+            <div class="meta">${esc(it.title)} · řádek ${it.row}</div>
+            <div class="acts">
+              <button class="chip ${it.on ? "on" : ""}" data-i="${i}" data-k="on">${it.on ? "načíst" : "vynechat"}</button>
+              <button class="chip" data-i="${i}" data-k="typ">${it.typ}</button>
+              <select data-i="${i}" data-k="who"><option value="">kdo?</option>${people.map((p) => `<option ${p === it.who ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
+            </div></div>
+          <div class="r">${kc(it.kolik)}</div></div>`).join("")}</div>` : `<p class="muted">v měsíčních listech nejsou žádné další zápůjčky.</p>`}
+      <div id="sync-log" class="mt"></div>
+    </main>
+    <div class="cta"><button class="btn" data-act="sync">sladit tabulku</button></div>`;
+  };
+  render();
+  $view.onclick = async (e) => {
+    const b = e.target.closest("[data-k]");
+    if (b && b.tagName === "BUTTON") {
+      const it = loans[Number(b.dataset.i)];
+      if (b.dataset.k === "on") it.on = !it.on;
+      if (b.dataset.k === "typ") it.typ = it.typ === "zápůjčka" ? "vrácení" : "zápůjčka";
+      return render();
+    }
+    const go = e.target.closest("[data-act=sync]");
+    if (go) {
+      const sel = loans.filter((x) => x.on);
+      if (sel.some((x) => !x.who)) return toast("u každé zápůjčky vyber, kdo půjčil (nebo ji vynech)");
+      go.disabled = true;
+      go.textContent = "slaďuju…";
+      const log = document.getElementById("sync-log");
+      try {
+        await store.syncAll(sel, (t) => { log.innerHTML += `<p class="small"><span class="dot pokladna"></span>${esc(t)}</p>`; log.scrollIntoView({ block: "end" }); });
+        toast("tabulka je sladěná");
+        go.textContent = "hotovo";
+        setTimeout(() => { if (location.hash === "#/sladit") location.hash = "#/prehled"; }, 1500);
+      } catch (err) {
+        log.innerHTML += `<div class="msg err">${esc(err.message)}. nic se neztratilo, můžeš to pustit znovu.</div>`;
+        go.disabled = false;
+        go.textContent = "zkusit znovu";
+      }
+    }
+  };
+  $view.onchange = (e) => {
+    const sEl = e.target.closest("select[data-k=who]");
+    if (sEl) { loans[Number(sEl.dataset.i)].who = sEl.value; render(); }
+  };
 }

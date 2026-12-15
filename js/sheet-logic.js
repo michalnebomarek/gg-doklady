@@ -223,7 +223,7 @@ export function parseMasterMonths(raw, txt = raw) {
   const [hr, hrN] = best(count("r"));
   const [hc, hcN] = best(count("c"));
   const byCols = hrN >= hcN;
-  if (Math.max(hrN, hcN) < 2) return { ok: false, months: {}, info: "nenašel jsem v listu názvy měsíců" };
+  if (Math.max(hrN, hcN) < 1) return { ok: false, months: {}, info: "nenašel jsem v listu názvy měsíců" };
   const heads = cells.filter((x) => (byCols ? x.r === hr : x.c === hc));
   const kinds = { firm: /firem/i, osobni: /osobn/i, total: /celk/i };
   // popisky na druhé ose: text v řádku/sloupci před měsíci

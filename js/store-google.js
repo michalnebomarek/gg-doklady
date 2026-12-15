@@ -140,6 +140,7 @@ export class GoogleStore {
       case "lidi": db.people = data; break;
       case "neresit": if (data) db.neresit[id] = data; else delete db.neresit[id]; break;
       case "zapImport": db.zapImport[id] = data; break;
+      case "sladeno": db.sladeno = data; break;
       case "migrace": db.migrace = { ...(db.migrace || {}), [id]: true }; break;
       case "naucenoKat": db.learnedCat[data.text] = data.value; break;
       case "naucenoAkce": db.learnedAkce[data.text] = data.value; break;
@@ -367,6 +368,51 @@ export class GoogleStore {
     const labels = cur.map((v, i) => v || want[i]);
     await G.updateValues(this.sid, G.rng(title, `G${layout.headerRow + 1}:I${layout.headerRow + 1}`), [labels]);
     this.monthCache.delete(monthOfTitle(title));
+  }
+
+  /**
+   * Sladění tabulky s appkou: co se stane (jen čte). Pro obrazovku před spuštěním.
+   */
+  async syncPreview() {
+    const diag = await this.diagnose();
+    const mm = await this.masterMonths().catch(() => null);
+    const by = new Map();
+    for (const d of await this.allMonthDoklady()) {
+      const x = by.get(d.month) || { firm: 0, os: 0 };
+      if (d.mimo) x.os += Number(d.kolik) || 0; else x.firm += Number(d.kolik) || 0;
+      by.set(d.month, x);
+    }
+    const bad = [];
+    if (mm?.ok) for (const [m, x] of Object.entries(mm.months)) {
+      const a = by.get(m) || { firm: 0, os: 0 };
+      if ((x.firm != null && Math.abs(x.firm - a.firm) > 0.5) || (x.osobni != null && Math.abs(x.osobni - a.os) > 0.5)) bad.push(m);
+    }
+    const loans = await this.findLoanRows();
+    const owe = new Map();
+    for (const it of loans) owe.set(it.who || "?", (owe.get(it.who || "?") || 0) + (it.typ === "zápůjčka" ? it.kolik : -it.kolik));
+    return { months: diag.months.filter((m) => m.ok).length, masterOk: !!mm?.ok, masterInfo: mm?.info || "", bad, loans, owe: [...owe], loanTotal: [...owe.values()].reduce((a, b) => a + b, 0) };
+  }
+
+  /**
+   * Sladění jedním tlačítkem (Michal 2026-12-15). Mění jen vzhled měsíčních listů a popisky
+   * prázdných buněk hlavičky, listy appky (Zápůjčky, Přehled, skryté pomocné). Hodnoty v měsících
+   * ani Master sheet nemění. step(text) hlásí průběh.
+   */
+  async syncAll(loans, step = () => {}) {
+    step("pomocné listy appky: založit, dát na konec a skrýt");
+    await this.ensureAppSheets();
+    await this.tidyAppSheets();
+    step("měsíční listy: hlavička, Kč, data, odkazy a barvy");
+    const n = await this.restyleAll();
+    step(`zápůjčky: načíst ${loans.length} řádků z měsíčních listů`);
+    if (loans.length) await this.importLoans(loans);
+    else await this.styleZapujcky();
+    step("přehled pro společníky");
+    await this.rebuildPrehled();
+    await this.tidyAppSheets();
+    await this.log("sladeno", "", { kdy: new Date().toISOString(), listy: n, zapujcky: loans.length });
+    step("hotovo");
+    return n;
   }
 
   /** Michal: tenhle měsíc neřešit (rozdíl je v pořádku). */
