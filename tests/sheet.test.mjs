@@ -108,6 +108,43 @@ test("příjmy z Master sheetu", () => {
   const it = S.parseMasterIncome(raw, formulas);
   assert.deepEqual(it.map((x) => [x.co, x.kolik, x.kategorie]), [
     ["Klient A", 1000, "Tour de France"], ["Klient B", 2000, "Tour de France"],
-    ["Kemp Mallorca", 1500, "Winter season"], ["Dresy", 700, "Ostatní"],
+    ["Dresy", 700, "Ostatní"],
   ]);
+});
+
+test("přezdívky a mezisoučty pod Celkem", () => {
+  assert.equal(S.personMatch("Venda", "Václav"), true);
+  assert.equal(S.personMatch("pokladna (Venda)", "Václav"), true);
+  assert.equal(S.personMatch("Martin", "Václav"), false);
+  const v = [
+    ["fa", "Co", "Kolik", "EUR", "Kdo", "Kdy"],
+    [1, "a", 100, "", "Venda", ""],
+    ["", "Celkem", 100, "", "", ""],
+    ["", "hotel", 50, "", "", ""],
+    ["", "Osobní celkem", 50, "", "", ""],
+    ["", "mezisoučet ručně", 50, "", "", ""],
+  ];
+  const l = S.findLayout(v);
+  const f = v.map(() => [""]); f[4] = ["=C4"]; f[5] = ["=C4+C3*0"];
+  const { rows } = S.scanMonthRows(v, l, "2026-05", { people: ["Michal", "Martin", "Václav"], formulas: f });
+  assert.deepEqual(rows.map((r) => [r.co, !!r.mimo]), [["a", false], ["hotel", true]]);
+  assert.equal(rows[0].platil, "Václav");
+});
+
+test("měsíce z Master sheetu", () => {
+  assert.equal(S.monthFromLabel("Červenec"), "2026-07");
+  assert.equal(S.monthFromLabel("červen 26"), "2026-06");
+  assert.equal(S.monthFromLabel("Tour de France"), null);
+  const raw = [
+    ["", "Duben", "Květen", "Červen"],
+    ["Firemní náklady", 100, 200, 300],
+    ["Osobní náklady", 10, 20, 30],
+    ["Náklady celkem", 110, 220, 330],
+  ];
+  const r = S.parseMasterMonths(raw);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.months["2026-05"], { firm: 200, osobni: 20, total: 220 });
+  const t = raw[0].map((_, c) => raw.map((row) => row[c]));
+  const r2 = S.parseMasterMonths(t);
+  assert.deepEqual(r2.months["2026-06"], { firm: 300, osobni: 30, total: 330 });
 });

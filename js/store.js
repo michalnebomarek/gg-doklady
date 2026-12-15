@@ -39,6 +39,10 @@ export class DemoStore {
     return [...this.db.doklady];
   }
 
+  async masterMonths() {
+    return null;
+  }
+
   async masterIncome() {
     return { sheet: null, items: [] };
   }

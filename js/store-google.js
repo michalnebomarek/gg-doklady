@@ -12,7 +12,7 @@ import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
 import { learn, monthOf, nextNumber } from "./logic.js";
-import { cellDate, findLayout, fstr, nextFromRows, parseMasterIncome, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
+import { cellDate, findLayout, fstr, nextFromRows, parseMasterIncome, parseMasterMonths, personMatch, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
 
 const LOG = "_appka";
 const MONTHS = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
@@ -439,6 +439,14 @@ export class GoogleStore {
     return { sheet: t, items: parseMasterIncome(raw, formulas) };
   }
 
+  /** Měsíční součty z Master sheetu pro kontrolu appky (jen čtení). */
+  async masterMonths() {
+    const t = [...this.sheets.keys()].find((x) => /^master/i.test(x.trim()));
+    if (!t) return null;
+    const [raw, txt] = await Promise.all([G.getValues(this.sid, G.rng(t, "A1:Z300")), G.getValues(this.sid, G.rng(t, "A1:Z300"), "FORMATTED_VALUE")]);
+    return { sheet: t, ...parseMasterMonths(raw, txt) };
+  }
+
   /** Cizí list (např. Michalův „Vyrovnání“) jen ke čtení: hodnoty jako text a jako čísla. */
   async readSheet(name) {
     if (!this.sheets.has(name) || Object.values(this.names || {}).includes(name)) return null;
@@ -744,7 +752,7 @@ export class GoogleStore {
         if (this.db.zapImport[key]) continue;
         const raw = values[c.row] || [];
         const text = [c.co, raw[layout.cols.kdo], raw[layout.cols.pozn], raw[layout.cols.kategorie]].map((x) => String(x ?? "")).join(" ");
-        const who = this.db.people.find((p) => new RegExp(`\\b${p}`, "i").test(text)) || "";
+        const who = this.db.people.find((p) => text.split(/[\s,;()]+/).some((w) => personMatch(w, p))) || "";
         out.push({ key, month: m.month, title, row: c.row + 1, co: c.co, kolik: Math.abs(Number(c.kolik) || 0), sign: Math.sign(Number(c.kolik) || 0),
           kdy: c.kdy || `${m.month}-01`, who, typ: BACK.test(c.co) ? "vrácení" : "zápůjčka" });
       }

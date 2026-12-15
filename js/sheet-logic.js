@@ -84,8 +84,9 @@ export function parseMonthRows(values, layout, month) {
 }
 
 const LOAN_RE = /(za|zá)?půjč|pujc|vklad|vrác|vrac|splát|splac|splác/i;
-const TOTAL_RE = /^(celkem|součet|soucet|suma|zůstatek|zustatek|mezisoučet)/i;
-const AGG_RE = /^=\s*(SUM|SUBTOTAL|SUMIF|SUMIFS|SUMA)\s*\(/i;
+const TOTAL_RE = /(^|\s)(celkem|součet|soucet|suma|zůstatek|zustatek|mezisoučet)(\s|$)/i;
+// mezisoučet: SUM… nebo vzorec, který odkazuje na jiné buňky (=C20+C21); položka je číslo nebo =1200*2
+const AGG_RE = /^=\s*(SUM|SUBTOTAL|SUMIF|SUMIFS|SUMA)\s*\(|^=.*\$?[A-Z]{1,2}\$?\d+/i;
 
 /**
  * Projde měsíční list. Doklady v rozsahu vzorce Celkem jsou firemní. Všechno ostatní s částkou
@@ -93,6 +94,14 @@ const AGG_RE = /^=\s*(SUM|SUBTOTAL|SUMIF|SUMIFS|SUMA)\s*\(/i;
  * Řádky se zápůjčkou / vrácením mimo součet jdou do skipped (patří do listu Zápůjčky).
  * opts.people = jména pro poznání pokladny („Martin“ ve sloupci Kdo), opts.formulas = vzorce sloupce Kolik.
  */
+/** Přezdívky: v tabulce bývá „Venda“ místo „Václav“ apod. */
+export const ALIASES = { "václav": ["venda", "vašek", "vaclav", "vena"], "michal": ["míša", "misa", "michal"], "martin": ["marťa", "marta", "martin"] };
+export function personMatch(text, person) {
+  const t = low(text);
+  const names = [low(person), ...(ALIASES[low(person)] || [])];
+  return names.some((n) => t === n || t.startsWith(n + " ") || t.includes(`(${n})`) || t.endsWith(" " + n));
+}
+
 export function scanMonthRows(values, layout, month, opts = {}) {
   const c = layout.cols || STD_COLS;
   const people = (opts.people || []).map((p) => low(p));
@@ -128,9 +137,9 @@ export function scanMonthRows(values, layout, month, opts = {}) {
     }
     const kdoRaw = String(r[c.kdo] ?? "");
     const kdo = low(kdoRaw);
-    const byName = people.find((p) => kdo === p || kdo.startsWith(p + " ") || kdo.includes(`(${p})`));
+    const byName = people.find((p) => personMatch(kdo, p));
     const pokl = kdo.startsWith("pokladna") || kdo.startsWith("hotov") || !!byName;
-    const platil = pokl ? (/\(([^)]+)\)/.exec(kdoRaw)?.[1] || (byName ? opts.people[people.indexOf(byName)] : null)) : null;
+    const platil = pokl ? (byName ? opts.people[people.indexOf(byName)] : /\(([^)]+)\)/.exec(kdoRaw)?.[1] || null) : null;
     const eur = num(r[c.eur]);
     out.push({
       num: n,
@@ -179,9 +188,70 @@ export function parseMasterIncome(raw, formulas = []) {
       continue;
     }
     if (skip || TOTAL_RE.test(a) || LOAN_RE.test(a)) continue;
+    if (current === "Winter season") continue; // Michal: zatím nepočítat, až přijde platba
     items.push({ co: a, kolik: amount, kategorie: current, row: i + 1 });
   }
   return items;
+}
+
+const CZ_MONTHS = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září", "říjen", "listopad", "prosinec"];
+const CZ_MONTHS_ALT = ["ledna", "února", "března", "dubna", "května", "června", "července", "srpna", "září", "října", "listopadu", "prosince"];
+
+/** Text buňky -> "RRRR-MM", když je to název měsíce (Duben, duben 26, Duben 2026). */
+export function monthFromLabel(v, defYear = "2026") {
+  const t = low(v);
+  if (!t || t.length > 20) return null;
+  // delší názvy dřív (červenec před červen)
+  const order = CZ_MONTHS.map((m, i) => [m, i]).concat(CZ_MONTHS_ALT.map((m, i) => [m, i])).sort((a, b) => b[0].length - a[0].length);
+  const hit = order.find(([m]) => t.startsWith(m));
+  if (!hit) return null;
+  const rest = t.slice(hit[0].length).trim();
+  if (rest && !/^(20)?\d{2}$/.test(rest)) return null;
+  const y = rest ? (rest.length === 2 ? `20${rest}` : rest) : defYear;
+  return `${y}-${String(hit[1] + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Měsíční součty z Michalova Master sheetu (jen čtení): najde měsíce (v řádku nebo ve sloupci)
+ * a řádky/sloupce s firemními, osobními a celkovými náklady. Vrací { ok, months: {RRRR-MM: {firm, osobni, total}}, info }.
+ */
+export function parseMasterMonths(raw, txt = raw) {
+  const cells = [];
+  txt.forEach((row, r) => (row || []).forEach((v, c) => { const m = monthFromLabel(v); if (m) cells.push({ r, c, m }); }));
+  const count = (key) => cells.reduce((acc, x) => acc.set(x[key], (acc.get(x[key]) || 0) + 1), new Map());
+  const best = (mp) => [...mp].sort((a, b) => b[1] - a[1])[0] || [null, 0];
+  const [hr, hrN] = best(count("r"));
+  const [hc, hcN] = best(count("c"));
+  const byCols = hrN >= hcN;
+  if (Math.max(hrN, hcN) < 2) return { ok: false, months: {}, info: "nenašel jsem v listu názvy měsíců" };
+  const heads = cells.filter((x) => (byCols ? x.r === hr : x.c === hc));
+  const kinds = { firm: /firem/i, osobni: /osobn/i, total: /celk/i };
+  // popisky na druhé ose: text v řádku/sloupci před měsíci
+  const labels = {};
+  const lines = byCols ? txt.map((row, r) => ({ idx: r, text: (row || []).slice(0, Math.min(...heads.map((x) => x.c))).map((v) => String(v ?? "")).join(" ") }))
+    : (txt[Math.min(...heads.map((x) => x.r))] ? [] : []);
+  if (!byCols) {
+    const firstRow = Math.min(...heads.map((x) => x.r));
+    const width = Math.max(...txt.map((r) => (r || []).length));
+    for (let c = 0; c < width; c++) lines.push({ idx: c, text: txt.slice(0, firstRow).map((r) => String(r?.[c] ?? "")).join(" ") });
+  }
+  for (const [k, re] of Object.entries(kinds)) {
+    const cand = lines.filter((l) => re.test(l.text) && (byCols ? l.idx !== hr : l.idx !== hc));
+    // u „celkem“ dej přednost řádku s „náklady“, ať to není celkem příjmů
+    const pick = cand.find((l) => /náklad|naklad|výdaj/i.test(l.text)) || cand[0];
+    if (pick) labels[k] = pick;
+  }
+  const months = {};
+  for (const h of heads) {
+    const val = (l) => {
+      if (!l) return null;
+      const v = byCols ? raw[l.idx]?.[h.c] : raw[h.r]?.[l.idx];
+      return typeof v === "number" ? v : null;
+    };
+    months[h.m] = { firm: val(labels.firm), osobni: val(labels.osobni), total: val(labels.total) };
+  }
+  const found = Object.entries(labels).map(([k, l]) => `${k}: „${l.text.trim().slice(0, 40)}“`).join(", ");
+  return { ok: Object.keys(labels).length > 0, months, info: `měsíce ${byCols ? "ve sloupcích" : "v řádcích"}; ${found || "nenašel jsem řádky s firemními / osobními náklady"}` };
 }
 
 export const fstr = (s) => `"${String(s).replace(/"/g, '""')}"`;

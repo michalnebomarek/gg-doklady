@@ -8,6 +8,7 @@ import { FALLBACK_CATEGORY } from "./defaults.js";
 import { findPaymentQR, pdfPreview } from "./qr.js";
 import { editPhoto, imagesToPdf } from "./photo.js";
 import { kontrolaLine, otherPaymentActions, pendingPayments, showSheet, viewKontrola, viewVyber, viewZapujcka, viewZapujckaNova, viewZapujcky, viewZapujckyImport } from "./views-extra.js";
+import { personMatch } from "./sheet-logic.js";
 import { chooseMonthFolders, googleSection, googleStarted, handleGoogleClick, viewConnect } from "./views-google.js";
 import { isConnected } from "./google.js";
 import { $view, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
@@ -635,10 +636,29 @@ async function viewPrijem(month) {
   };
 }
 
+/** Kontrola appky proti Master sheetu: po měsících, rozdíly žlutě. */
+function masterCheckHtml(mm, by) {
+  if (!mm.ok) return `<section class="card mt"><h2>kontrola proti master sheetu</h2><p class="muted small">${esc(mm.info || "list jsem nepochopil")}</p></section>`;
+  const eq = (a, b) => a == null || Math.abs(a - b) < 0.5;
+  const rows = Object.entries(mm.months).sort(([a], [b]) => (a < b ? 1 : -1));
+  let bad = 0;
+  const tr = rows.map(([m, x]) => {
+    const a = by.get(m) || { firm: 0, os: 0 };
+    const okF = eq(x.firm, a.firm), okO = eq(x.osobni, a.os);
+    if (!okF || !okO) bad++;
+    const cell = (mv, av, ok) => mv == null ? `<td class="num muted">–</td>` : `<td class="num">${f.kc(mv)}${ok ? "" : `<br><small><span class="dot pend"></span>appka ${f.kc(av)}</small>`}</td>`;
+    return `<tr><td>${f.monthLabel(m)}</td>${cell(x.firm, a.firm, okF)}${cell(x.osobni, a.os, okO)}</tr>`;
+  }).join("");
+  return h`<section class="card mt"><h2>kontrola proti master sheetu</h2>
+    <p class="small ${bad ? "" : "muted"}">${bad ? `<span class="dot pend"></span>nesedí ${bad} ${bad === 1 ? "měsíc" : bad < 5 ? "měsíce" : "měsíců"}` : `<span class="dot pokladna"></span>všechny měsíce sedí s „${esc(mm.sheet)}“`}</p>
+    <table class="kvlist overview"><tr><th></th><th>firemní</th><th>osobní</th></tr>${tr}</table>
+    <p class="muted small">${esc(mm.info)}</p></section>`;
+}
+
 /** Celkový přehled: náklady po měsících, firemní a osobní zvlášť. */
 async function viewPrehled() {
   $view.innerHTML = `<main><h1 class="title">přehled</h1><p class="muted">načítám měsíce z tabulky…</p></main>`;
-  const [all, mi, prijmyAll] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy()]);
+  const [all, mi, prijmyAll, mm] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.masterMonths().catch((e) => ({ ok: false, info: e.message }))]);
   const by = new Map();
   for (const d of all) {
     const m = d.month || monthOf(d.kdy);
@@ -662,6 +682,7 @@ async function viewPrehled() {
       <tr><th></th><th>firemní</th><th>osobní</th></tr>
       ${months.map(([m, x]) => `<tr><td><a href="#/doklady/${m}">${f.monthLabel(m)}</a></td><td class="num">${f.kc(x.firm)}</td><td class="num muted">${x.os ? f.kc(x.os) : "–"}</td></tr>`).join("")}
     </table>` : `<div class="empty">zatím žádné náklady.</div>`}
+    ${mm ? masterCheckHtml(mm, by) : ""}
     ${prijmyAll.length ? h`<section class="card mt"><h2>příjmy od prosince 2026 <span class="num">${f.kc(prijmyAll.reduce((a, p) => a + Number(p.kolik), 0))}</span></h2>
       <table class="kvlist">${[...prijmyAll.reduce((m, p) => m.set(p.month, (m.get(p.month) || 0) + Number(p.kolik)), new Map())].sort(([a], [b]) => (a < b ? 1 : -1)).map(([m, v]) => `<tr><td><a href="#/prijmy/${m}">${f.monthLabel(m)}</a></td><td class="num">${f.kc(v)}</td></tr>`).join("")}</table></section>` : ""}
     ${masterIncomeHtml(mi)}
@@ -682,7 +703,7 @@ async function viewVyrovnani() {
     sheet.raw.forEach((row, i) => {
       const cells = (row || []).map((v) => String(v ?? "").trim().toLowerCase());
       if (cells.some((v) => /půjč|pujc|vrác|vrac/.test(v))) return;
-      const name = people.find((p) => cells.some((v) => v === p.toLowerCase() || v.startsWith(p.toLowerCase() + " ")));
+      const name = people.find((p) => cells.some((v) => personMatch(v, p)));
       if (!name || typeof row?.[J] !== "number") return;
       const prev = fromSheet.find((x) => x.who === name);
       if (prev) prev.kolik = row[J]; else fromSheet.push({ who: name, kolik: row[J], what: head });
