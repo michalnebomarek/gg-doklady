@@ -243,9 +243,46 @@ export class GoogleStore {
         const c = String.fromCharCode(65 + linkCol);
         await G.updateValues(this.sid, G.rng(title, `${c}${totalRow1}`), [[`=HYPERLINK(${fstr(G.folderUrl(folders.month || folders.karta))}${this.S}"link")`]]);
       }
+      // nový list appky dostane minimalistický vzhled
+      await G.batchUpdate(this.sid, this.formatRequests(props.sheetId, { headerRow: layout.headerRow, totalRow: layout.headerRow + 1 }));
     }
     await this.rebuildPrehled();
     return title;
+  }
+
+  /**
+   * Minimalistický vzhled měsíčního listu: šedá tučná hlavička, bílé řádky, Celkem tučně s čarou.
+   * Mění jen formát (barvy, písmo, čáry, formát čísel), nikdy hodnoty.
+   */
+  formatRequests(sheetId, layout) {
+    const h = layout.headerRow, t = layout.totalRow;
+    const R = (r0, r1, c0 = 0, c1 = 9) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
+    const ink = { red: 0.13, green: 0.13, blue: 0.13 };
+    const line = (c) => ({ style: "SOLID", width: 1, color: { red: c, green: c, blue: c } });
+    return [
+      { repeatCell: { range: R(h, t + 1), cell: { userEnteredFormat: { backgroundColor: { red: 1, green: 1, blue: 1 }, borders: {}, textFormat: { bold: false, italic: false, foregroundColor: ink } } },
+        fields: "userEnteredFormat.backgroundColor,userEnteredFormat.borders,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.italic,userEnteredFormat.textFormat.foregroundColor" } },
+      { repeatCell: { range: R(h, h + 1), cell: { userEnteredFormat: { backgroundColor: { red: 0.95, green: 0.95, blue: 0.95 }, textFormat: { bold: true, foregroundColor: ink }, borders: { bottom: line(0.75) } } },
+        fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.borders" } },
+      { repeatCell: { range: R(t, t + 1), cell: { userEnteredFormat: { textFormat: { bold: true, foregroundColor: ink }, borders: { top: line(0.2) } } },
+        fields: "userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.borders" } },
+      { repeatCell: { range: R(h + 1, t + 1, 2, 4), cell: { userEnteredFormat: { numberFormat: { type: "NUMBER", pattern: "#,##0.00" } } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(h + 1, t, 5, 6), cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "d. m. yyyy" } } }, fields: "userEnteredFormat.numberFormat" } },
+      ...(h <= 3 ? [{ updateSheetProperties: { properties: { sheetId, gridProperties: { frozenRowCount: h + 1 } }, fields: "gridProperties.frozenRowCount" } }] : []),
+    ];
+  }
+
+  /** Jen pro TEST tabulku (název musí obsahovat „test“): nový vzhled všech měsíčních listů. */
+  async restyleAll() {
+    if (!/test/i.test(this.title || "")) throw new Error("vzhled starých listů měním jen v tabulce, která má v názvu „TEST“.");
+    let n = 0;
+    for (const m of this.monthSheets()) {
+      const { layout } = await this.sheetRows(m.month, true);
+      if (!layout || !layout.total || !layout.std) continue;
+      await G.batchUpdate(this.sid, this.formatRequests(this.sheets.get(m.title).sheetId, layout));
+      n++;
+    }
+    return n;
   }
 
   /** Řádky měsíčního listu (z tabulky). */

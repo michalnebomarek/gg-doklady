@@ -21,6 +21,7 @@ export function googleSection() {
         <button class="btn sec small" data-g="folder">jiná složka</button>
         <button class="btn sec small" data-g="attach">připojit složky měsíce</button>
         <button class="btn sec small" data-g="diag">co appka v tabulce vidí</button>
+        ${/test/i.test(store.title || "") ? `<button class="btn sec small" data-g="restyle">nový vzhled listů (test)</button>` : ""}
         <button class="btn ghost small" data-g="disconnect">odpojit</button>
       </div>
       <div id="g-msg"></div>
@@ -85,6 +86,12 @@ export async function handleGoogleClick(e, rerender) {
       await startGoogle();
       toast("připojeno ke googlu");
       location.hash = "#/";
+      return true;
+    }
+    if (act === "restyle") {
+      msg("upravuju vzhled…", "warn");
+      const n = await store.restyleAll();
+      msg(`hotovo, upravené měsíční listy: ${n}. hodnoty se nezměnily, jen barvy a písmo.`, "ok");
       return true;
     }
     if (act === "diag") {
