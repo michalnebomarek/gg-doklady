@@ -1024,22 +1024,26 @@ async function viewPrehled() {
     ${fakturyHtml(faktury, bal)}
     ${ocekavaneHtml(ocekavane)}
     ${balanceHtml(bal, outlook)}
-    <h2 class="block-h">náklady</h2>
-    ${[...years].map(([y, t]) => `<div class="summary"><div class="total num">${f.kc(t.firm)} <small>· firemní ${y}</small></div>
+    <h2 class="block-h hrow-h">náklady${months.length ? `<button type="button" class="linkish" data-act="rozpad" data-target="rozpad-n">rozpad</button>` : ""}</h2>
+    ${[...years].map(([y, t], i) => `<div class="summary"><div class="total num">${f.kc(t.firm)} <small>· firemní ${y}</small></div>
       <div class="split"><span>osobní <b class="num">${f.kc(t.os)}</b></span><span>dohromady <b class="num">${f.kc(t.firm + t.os)}</b></span></div></div>`).join("")}
-    ${months.length ? h`<table class="kvlist overview">
+    ${months.length ? h`<table class="kvlist overview" id="rozpad-n" hidden>
       <tr><th></th><th>firemní</th><th>osobní</th></tr>
       ${months.map(([m, x]) => `<tr><td><a href="#/doklady/${m}">${f.monthLabel(m)}</a></td><td class="num">${f.kc(x.firm)}</td><td class="num muted">${x.os ? f.kc(x.os) : "–"}</td></tr>`).join("")}
     </table>` : `<div class="empty">zatím žádné náklady.</div>`}
-    ${prijmyTotal ? h`<h2 class="block-h mt">příjmy</h2>
+    ${prijmyTotal ? h`<h2 class="block-h mt hrow-h">příjmy<button type="button" class="linkish" data-act="rozpad" data-target="rozpad-p">rozpad</button></h2>
       <div class="summary"><div class="total num">${f.kc(prijmyTotal)} <small>· celkem</small></div></div>
-      <div class="settle">
+      <div class="settle" id="rozpad-p" hidden>
         ${prijmyBy.map(([m, v]) => `<details><summary><a href="#/prijmy/${m}">${f.monthLabel(m)}</a><b class="num">${f.kc(v)}</b></summary></details>`).join("")}
         ${masterIncomeList(mi)}
       </div>` : ""}
   </main>`;
   $view.onclick = async (e) => {
     const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "rozpad") {
+      const el = document.getElementById(e.target.closest("[data-act]").dataset.target);
+      el.hidden = !el.hidden;
+    }
     if (act === "bal-edit") {
       document.getElementById("bal-form").hidden = false;
       document.getElementById("bal-input").focus();
@@ -1087,13 +1091,10 @@ function balanceHtml(bal, outlook = null) {
     </div>`;
   if (!bal) return h`<h2 class="block-h">stav účtu</h2>
     <div class="summary"><p class="muted">zadej jednou aktuální stav podle banky, dál ho appka upravuje sama podle nových firemních dokladů a příjmů.</p>${form}</div>`;
-  const since = new Date(bal.at);
-  const sinceText = `${since.getDate()}. ${since.getMonth() + 1}.`;
+  // jednoduše: jen stav a výhled; opravit podle banky jde klepnutím na částku
   return h`<h2 class="block-h">stav účtu</h2>
-    <div class="summary"><div class="total num">${f.kc(bal.kolik)}</div>
-      <div class="split"><span>od ${sinceText} <b class="num">${f.kc(bal.start)}</b></span>${bal.vydaje ? `<span>platby <b class="num">−${f.kc(bal.vydaje)}</b></span>` : ""}${bal.prijmy ? `<span>příjmy <b class="num">+${f.kc(bal.prijmy)}</b></span>` : ""}</div>
+    <div class="summary"><button type="button" class="total num bal-num" data-act="bal-edit" aria-label="stav účtu, klepnutím opravíš podle banky">${f.kc(bal.kolik)}</button>
       ${outlook && (outlook.fa || outlook.oc) ? `<div class="split"><span>výhled po ${[outlook.fa ? "zaplacení faktur" : "", outlook.oc ? "příchodu očekávaných příjmů" : ""].filter(Boolean).join(" a ")} <b class="num">${f.kc(Math.round(outlook.po * 100) / 100)}</b></span></div>` : ""}
-      <button type="button" class="back plain link muted bal-edit" data-act="bal-edit">opravit podle banky</button>
       ${form}
     </div>`;
 }
@@ -1179,7 +1180,7 @@ function fakturyHtml(list, bal = null) {
   if (!list?.length) return "";
   const today = f.today();
   const total = list.reduce((a, x) => a + Number(x.kolik || 0), 0);
-  return h`<h2 class="section-h"><span class="dot pend"></span>k zaplacení · ${list.length} · ${f.kc(total)}</h2>
+  return h`<h2 class="section-h"><span class="dot pend"></span>k zaplacení · ${list.length}</h2>
     <div class="list mb">${list.map((x) => {
       const days = daysUntil(x.splatnost, today);
       return h`<a class="row" href="#/faktura/${esc(x.id)}">

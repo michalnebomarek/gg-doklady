@@ -246,3 +246,8 @@ body.demo .top .mode { display: inline; }
 .due-sum .small { margin-top: 2px; }
 .search { margin: 0 0 var(--sp-3); min-height: 40px; font-size: var(--fs-sm); }
 .alert.remind { color: var(--c-text); text-decoration: none; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--c-muted); text-decoration: underline; text-decoration-color: var(--c-line); text-underline-offset: 3px; cursor: pointer; }
+.split .linkish { margin-left: auto; }
+.bal-num { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; display: block; }
+.hrow-h { display: flex; justify-content: space-between; align-items: baseline; }
+.hrow-h .linkish { font-size: var(--fs-sm); font-weight: 400; }

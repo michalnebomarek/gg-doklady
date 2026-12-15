@@ -49,8 +49,14 @@ const APP_SHEETS = {
   Pokladna: [["měsíc", "č.", "co", "kolik", "kdo platil", "kdy", "", "kdo", "firma dluží"]],
   "K zaplacení": [["splatnost", "co", "kolik", "EUR", "kategorie", "aktivita", "poznámka", "soubor", "zaplaceno", "doklad", "id"]],
 };
-const VISIBLE = ["Přehled", "Zápůjčky", "K zaplacení"];
+const VISIBLE = ["Přehled", "Přehled B", "Přehled C", "Zápůjčky", "K zaplacení"];
 const OWN_ALWAYS = ["K zaplacení", "Přehled"];
+// dva další návrhy listu Přehled (listy „Přehled B“ a „Přehled C“), dokud si Michal nevybere
+const PREHLED_VARIANTS = true;
+const hex = (h) => ({ red: parseInt(h.slice(1, 3), 16) / 255, green: parseInt(h.slice(3, 5), 16) / 255, blue: parseInt(h.slice(5, 7), 16) / 255 });
+const DK = hex("#202124"), WHITE_C = hex("#ffffff"), MUTED_C = hex("#80868b"), LINE_C = hex("#e8eaed");
+const OUT_C = hex("#a50e0e"), IN_C = hex("#137333"), TILE_C = hex("#f8f9fa"), ZEBRA_C = hex("#fafafa");
+const PCT = { type: "PERCENT", pattern: "0 %" };
 // Hlavička, kterou poznají i starší verze appky (do 0.9.x). Je ve skrytém 1. řádku listu K zaplacení,
 // aby starší verze na jiném zařízení nezakládala „K zaplacení (appka)“. Viditelná hlavička je ve 2. řádku.
 const KZ_COMPAT = ["splatnost", "co", "kolik", "EUR", "kategorie", "akce", "poznámka", "soubor", "zaplaceno", "doklad", "id"];
@@ -465,7 +471,7 @@ export class GoogleStore {
   async tidyAppSheets() {
     // listy appky na konec (skryté), jen Zápůjčky jako třetí list (Michal 2026-12-15)
     const zap = this.N("Zápůjčky");
-    const mine = [...Object.keys(APP_SHEETS), "Přehled"].map((t) => this.N(t)).filter((t) => this.sheets.has(t) && t !== zap);
+    const mine = [...Object.keys(APP_SHEETS), "Přehled", "Přehled B", "Přehled C"].map((t) => this.N(t)).filter((t) => this.sheets.has(t) && t !== zap);
     const order = [...this.sheets.values()].sort((a, b) => a.index - b.index).map((p) => p.title);
     const others = order.filter((t) => !mine.includes(t) && t !== zap);
     const want = [...others.slice(0, 2), ...(this.sheets.has(zap) ? [zap] : []), ...others.slice(2), ...mine];
@@ -1563,6 +1569,149 @@ export class GoogleStore {
       { updateDimensionProperties: { range: { sheetId, dimension: "COLUMNS", startIndex: 3, endIndex: 4 }, properties: { pixelSize: 56 }, fields: "pixelSize" } },
       { updateSheetProperties: { properties: { sheetId, gridProperties: { hideGridlines: true, frozenRowCount: 0 } }, fields: "gridProperties.hideGridlines,gridProperties.frozenRowCount" } },
     ]);
+    // dva další návrhy vzhledu vedle (Michal si vybere, pak zbude jen jeden)
+    if (PREHLED_VARIANTS) {
+      const ys = years.map((y) => {
+        const docs = allDocs.filter((d) => String(d.month || "").startsWith(y));
+        const provozni = sum(docs.filter((d) => !d.mimo)), osobni = sum(docs.filter((d) => d.mimo));
+        const prijmy = sum(this.db.prijmy.filter((p) => String(p.month).startsWith(y))) + (y === "2026" ? sum(mi.items || []) : 0);
+        return { y, provozni, osobni, prijmy, exp: sum(data.filter((d) => d.m.startsWith(y)).flatMap((d) => d.exp)) };
+      });
+      try { await this.prehledB(data, ys, title); } catch (e) { this.warnings.push(`návrh Přehled B se nepovedl: ${e.message}`); }
+      try { await this.prehledC(data, ys, title); } catch (e) { this.warnings.push(`návrh Přehled C se nepovedl: ${e.message}`); }
+    }
+  }
+
+  /** Zapíše list návrhu: hodnoty + formáty (cells), linky, výšky řádků, šířky sloupců. Celý list je appky. */
+  async writeDesign(name, rows, cells, borders, heights, widths) {
+    if (!this.sheets.has(name)) {
+      const res = await G.batchUpdate(this.sid, [{ addSheet: { properties: { title: name, index: this.sheets.size } } }]);
+      this.sheets.set(name, res.replies[0].addSheet.properties);
+    }
+    const sheetId = this.sheets.get(name).sheetId;
+    const R = (r0, r1, c0, c1) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
+    const width = Math.max(...rows.map((r) => r.length));
+    await G.batchUpdate(this.sid, [
+      { updateCells: { range: R(0, 1000, 0, 26), fields: "userEnteredValue,userEnteredFormat" } },
+      { updateBorders: { range: R(0, 1000, 0, 26), top: { style: "NONE" }, bottom: { style: "NONE" }, left: { style: "NONE" }, right: { style: "NONE" }, innerHorizontal: { style: "NONE" }, innerVertical: { style: "NONE" } } },
+    ]);
+    await G.updateValues(this.sid, G.rng(name, "A1"), rows.map((r) => [...r, ...Array(width - r.length).fill("")]));
+    const req = [];
+    for (const c of cells) {
+      const fm = { textFormat: { fontFamily: c.font || "Inter", fontSize: c.size || 10, bold: !!c.bold, italic: !!c.italic, foregroundColor: c.fg || DK } };
+      const fields = ["userEnteredFormat.textFormat"];
+      if (c.bg) { fm.backgroundColor = c.bg; fields.push("userEnteredFormat.backgroundColor"); }
+      if (c.num) { fm.numberFormat = c.num; fields.push("userEnteredFormat.numberFormat"); }
+      if (c.align) { fm.horizontalAlignment = c.align; fields.push("userEnteredFormat.horizontalAlignment"); }
+      fm.verticalAlignment = "MIDDLE"; fields.push("userEnteredFormat.verticalAlignment");
+      fm.padding = { left: c.pad ?? 6, right: 8, top: 2, bottom: 2 }; fields.push("userEnteredFormat.padding");
+      req.push({ repeatCell: { range: R(c.r, (c.r2 ?? c.r) + 1, c.c0, c.c1 + 1), cell: { userEnteredFormat: fm }, fields: fields.join(",") } });
+    }
+    for (const b of borders) req.push({ updateBorders: { range: R(b.r, b.r + 1, b.c0, b.c1 + 1), [b.side || "bottom"]: { style: b.style || "SOLID", color: b.color } } });
+    heights.forEach((px, r) => px && req.push({ updateDimensionProperties: { range: { sheetId, dimension: "ROWS", startIndex: r, endIndex: r + 1 }, properties: { pixelSize: px }, fields: "pixelSize" } }));
+    widths.forEach((px, c) => req.push({ updateDimensionProperties: { range: { sheetId, dimension: "COLUMNS", startIndex: c, endIndex: c + 1 }, properties: { pixelSize: px }, fields: "pixelSize" } }));
+    req.push({ updateSheetProperties: { properties: { sheetId, gridProperties: { hideGridlines: true, frozenRowCount: 0 } }, fields: "gridProperties.hideGridlines,gridProperties.frozenRowCount" } });
+    await G.batchUpdate(this.sid, req);
+  }
+
+  /**
+   * Návrh B „tmavé pruhy“: měsíce v tmavém pruhu s bílým písmem, sekce malými šedými VERSALKAMI,
+   * příklady v samostatném šedém sloupci, jemné střídání řádků. Rok nahoře jako dlaždice vedle sebe.
+   */
+  async prehledB(data, ys, title) {
+    const rows = [], cells = [], borders = [], heights = [];
+    const W = WHITE_C, MUT = MUTED_C, LN = LINE_C;
+    const add = (vals, h = 26) => { rows.push(["", ...vals]); heights.push(h); return rows.length - 1; };
+    let r = add(["Přehled nákladů a příjmů · návrh B"], 44); cells.push({ r, c0: 1, c1: 1, bold: true, size: 12 });
+    r = add(["aktualizuje appka gg doklady, ručně neupravovat"]); cells.push({ r, c0: 1, c1: 1, fg: MUT, size: 9 });
+    add([], 16);
+    for (const y of ys) {
+      const tiles = [["Provozní výdaje", y.provozni, OUT_C], ["Osobní výdaje", y.osobni, MUT], ["Příjmy", y.prijmy, IN_C], ["Očekávané příjmy", y.exp, MUT], ["Čistý zůstatek", y.prijmy - y.provozni - y.osobni, DK], ["Provozní zisk", y.prijmy - y.provozni, DK]];
+      r = add([String(y.y)], 30); cells.push({ r, c0: 1, c1: 4, bold: true, fg: W, bg: DK });
+      for (let i = 0; i < tiles.length; i += 2) {
+        const a = tiles[i], b = tiles[i + 1];
+        const rl = add([a[0], "", "", b[0]], 22); cells.push({ r: rl, c0: 1, c1: 4, fg: MUT, size: 9, bg: TILE_C });
+        const rv = add([a[1], "", "", b[1]], 30);
+        cells.push({ r: rv, c0: 1, c1: 1, bold: true, fg: a[2], num: KC, align: "LEFT", bg: TILE_C });
+        cells.push({ r: rv, c0: 4, c1: 4, bold: true, fg: b[2], num: KC, align: "LEFT", bg: TILE_C });
+        cells.push({ r: rv, c0: 2, c1: 3, bg: TILE_C });
+      }
+      add([], 22);
+    }
+    for (const d of data) {
+      r = add([title(d.m)], 30); cells.push({ r, c0: 1, c1: 4, bold: true, fg: W, bg: DK });
+      r = add(["NÁKLADY", d.provozni, "", ""], 28); cells.push({ r, c0: 1, c1: 1, fg: MUT, size: 9, bold: true }); cells.push({ r, c0: 2, c1: 2, bold: true, fg: OUT_C, num: KC, align: "RIGHT" });
+      borders.push({ r, c0: 1, c1: 4, color: LN });
+      d.cats.forEach(([k, c], i) => {
+        const ex = [...c.co].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([n]) => n).join(", ") + (c.co.size > 3 ? ", …" : "");
+        const ri = add([k, c.sum, d.provozni ? c.sum / d.provozni : "", ex]);
+        const bg = i % 2 ? ZEBRA_C : undefined;
+        cells.push({ r: ri, c0: 1, c1: 1, bg, pad: 14 }); cells.push({ r: ri, c0: 2, c1: 2, num: KC, align: "RIGHT", bg });
+        cells.push({ r: ri, c0: 3, c1: 3, num: PCT, align: "RIGHT", fg: MUT, size: 9, bg }); cells.push({ r: ri, c0: 4, c1: 4, fg: MUT, size: 9, bg });
+      });
+      if (d.osobni) { r = add(["osobní výdaje (mimo firmu)", d.osobni]); cells.push({ r, c0: 1, c1: 1, fg: MUT, italic: true, pad: 14 }); cells.push({ r, c0: 2, c1: 2, fg: MUT, num: KC, align: "RIGHT" }); }
+      add([], 12);
+      r = add(["PŘÍJMY", d.prijmy, "", ""], 28); cells.push({ r, c0: 1, c1: 1, fg: MUT, size: 9, bold: true }); cells.push({ r, c0: 2, c1: 2, bold: true, fg: IN_C, num: KC, align: "RIGHT" });
+      borders.push({ r, c0: 1, c1: 4, color: LN });
+      d.inc.forEach(([k, v], i) => { const ri = add([k, v]); const bg = i % 2 ? ZEBRA_C : undefined; cells.push({ r: ri, c0: 1, c1: 1, pad: 14, bg }); cells.push({ r: ri, c0: 2, c1: 4, num: KC, align: "RIGHT", bg }); });
+      if (d.exp.length) {
+        add([], 12);
+        r = add(["OČEKÁVANÉ PŘÍJMY", d.exp.reduce((a, x) => a + (Number(x.kolik) || 0), 0), "", ""], 28); cells.push({ r, c0: 1, c1: 1, fg: MUT, size: 9, bold: true }); cells.push({ r, c0: 2, c1: 2, bold: true, fg: MUT, num: KC, align: "RIGHT" });
+        borders.push({ r, c0: 1, c1: 4, color: LN });
+        for (const x of d.exp) {
+          const [, mm, dd] = String(x.splatnost).split("-");
+          const ri = add([x.co, Number(x.kolik) || 0, "", `splatnost ${Number(dd)}. ${Number(mm)}.`]);
+          cells.push({ r: ri, c0: 1, c1: 1, italic: true, fg: MUT, pad: 14 }); cells.push({ r: ri, c0: 2, c1: 2, italic: true, fg: MUT, num: KC, align: "RIGHT" }); cells.push({ r: ri, c0: 4, c1: 4, fg: MUT, size: 9 });
+        }
+      }
+      add([], 28);
+    }
+    await this.writeDesign("Přehled B", rows, cells, borders, heights, [24, 300, 130, 56, 360]);
+  }
+
+  /**
+   * Návrh C „výkaz“: černobílý jako účetní výkaz, náklady a příjmy vedle sebe, čísla písmem s pevnou šířkou,
+   * jen tenké černé linky pod nadpisy a dvojitá linka pod výsledkem. Žádné barvy.
+   */
+  async prehledC(data, ys, title) {
+    const rows = [], cells = [], borders = [], heights = [];
+    const MUT = MUTED_C, LN = LINE_C, MONO = "Roboto Mono";
+    const add = (vals, h = 24) => { rows.push(["", ...vals]); heights.push(h); return rows.length - 1; };
+    const num = (r, c, o = {}) => cells.push({ r, c0: c, c1: c, num: KC, align: "RIGHT", font: MONO, size: 9, ...o });
+    let r = add(["Přehled nákladů a příjmů · návrh C"], 44); cells.push({ r, c0: 1, c1: 1, bold: true, size: 12 });
+    r = add(["aktualizuje appka gg doklady, ručně neupravovat"]); cells.push({ r, c0: 1, c1: 1, fg: MUT, size: 9 });
+    add([], 16);
+    for (const y of ys) {
+      r = add([String(y.y), "", "", "", ""], 30); cells.push({ r, c0: 1, c1: 1, bold: true }); borders.push({ r, c0: 1, c1: 5, color: DK });
+      r = add(["Provozní výdaje", y.provozni, "", "Příjmy", y.prijmy]); num(r, 2); num(r, 5);
+      r = add(["Osobní výdaje", y.osobni, "", "Očekávané příjmy", y.exp]); num(r, 2, { fg: MUT }); num(r, 5, { fg: MUT }); cells.push({ r, c0: 1, c1: 1, fg: MUT }); cells.push({ r, c0: 4, c1: 4, fg: MUT });
+      borders.push({ r, c0: 1, c1: 5, color: LN });
+      r = add(["Provozní zisk", y.prijmy - y.provozni, "", "Čistý zůstatek", y.prijmy - y.provozni - y.osobni], 28);
+      cells.push({ r, c0: 1, c1: 1, bold: true }); cells.push({ r, c0: 4, c1: 4, bold: true }); num(r, 2, { bold: true }); num(r, 5, { bold: true });
+      borders.push({ r, c0: 2, c1: 2, color: DK, style: "DOUBLE" }); borders.push({ r, c0: 5, c1: 5, color: DK, style: "DOUBLE" });
+      add([], 30);
+    }
+    for (const d of data) {
+      r = add([title(d.m), "", "", "", ""], 30); cells.push({ r, c0: 1, c1: 1, bold: true }); borders.push({ r, c0: 1, c1: 5, color: DK });
+      r = add(["náklady", d.provozni, "", "příjmy", d.prijmy], 26);
+      cells.push({ r, c0: 1, c1: 1, fg: MUT, size: 9 }); cells.push({ r, c0: 4, c1: 4, fg: MUT, size: 9 }); num(r, 2, { bold: true }); num(r, 5, { bold: true });
+      const left = d.cats.map(([k, c]) => [k, c.sum, false]);
+      if (d.osobni) left.push(["osobní (mimo firmu)", d.osobni, true]);
+      const right = d.inc.map(([k, v]) => [k, v, false]);
+      if (d.exp.length) {
+        right.push(["očekávané:", "", true]);
+        for (const x of d.exp) { const [, mm, dd] = String(x.splatnost).split("-"); right.push([`${x.co} (${Number(dd)}. ${Number(mm)}.)`, Number(x.kolik) || 0, true]); }
+      }
+      for (let i = 0; i < Math.max(left.length, right.length); i++) {
+        const a = left[i] || ["", "", false], b = right[i] || ["", "", false];
+        r = add([a[0], a[1], "", b[0], b[1]]);
+        cells.push({ r, c0: 1, c1: 1, pad: 14, fg: a[2] ? MUT : DK, italic: a[2] }); cells.push({ r, c0: 4, c1: 4, pad: 14, fg: b[2] ? MUT : DK, italic: b[2] });
+        if (a[1] !== "") num(r, 2, { fg: a[2] ? MUT : DK }); if (b[1] !== "") num(r, 5, { fg: b[2] ? MUT : DK, italic: b[2] });
+        borders.push({ r, c0: 1, c1: 2, color: LN }); if (b[0]) borders.push({ r, c0: 4, c1: 5, color: LN });
+      }
+      add([], 30);
+    }
+    await this.writeDesign("Přehled C", rows, cells, borders, heights, [24, 260, 120, 32, 260, 120]);
   }
 }
 
