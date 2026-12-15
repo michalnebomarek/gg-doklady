@@ -50,6 +50,10 @@ const APP_SHEETS = {
   "K zaplacení": [["splatnost", "co", "kolik", "EUR", "kategorie", "aktivita", "poznámka", "soubor", "zaplaceno", "doklad", "id"]],
 };
 const VISIBLE = ["Přehled", "Zápůjčky", "K zaplacení"];
+const OWN_ALWAYS = ["K zaplacení", "Přehled"];
+// Hlavička, kterou poznají i starší verze appky (do 0.9.x). Je ve skrytém 1. řádku listu K zaplacení,
+// aby starší verze na jiném zařízení nezakládala „K zaplacení (appka)“. Viditelná hlavička je ve 2. řádku.
+const KZ_COMPAT = ["splatnost", "co", "kolik", "EUR", "kategorie", "akce", "poznámka", "soubor", "zaplaceno", "doklad", "id"];
 // „akce“ se přejmenovala na „aktivita“: starší hlavičky listů appky se pořád poznají
 const sameHead = (want, got) => want === got || (want === "aktivita" && got === "akce");
 
@@ -77,9 +81,9 @@ export class GoogleStore {
     await this.loadLists();
     try { await this.rebuildPrehled(); } catch (e) { this.warnings.push(`přehled se nepodařilo obnovit: ${e.message}`); }
     try { await this.styleZapujcky(); } catch (e) { this.warnings.push(`list Zápůjčky se nepodařilo upravit: ${e.message}`); }
+    try { await this.rebuildKZaplaceni(); } catch (e) { this.warnings.push(`list K zaplacení se nepodařilo obnovit: ${e.message}`); }
     try { await this.styleKZaplaceni(); } catch (e) { this.warnings.push(`list K zaplacení se nepodařilo upravit: ${e.message}`); }
     try { await this.tidySheets2(); } catch (e) { this.warnings.push(`úprava listů (K zaplacení, Očekávané příjmy, Aktivita) se nepovedla: ${e.message}`); }
-    if (this.needKZ) { try { await this.rebuildKZaplaceni(); } catch (e) { this.warnings.push(`list K zaplacení se nepodařilo obnovit: ${e.message}`); } }
     for (const m of [...new Set(this.db.doklady.map((d) => d.month))].filter((m) => m >= "2026-12")) {
       try { await this.resequence(m); } catch (e) { this.warnings.push(`seřazení ${m} podle data se nepovedlo: ${e.message}`); }
     }
@@ -98,22 +102,28 @@ export class GoogleStore {
     const all = [...Object.keys(APP_SHEETS), "Přehled"];
     const present = all.filter((t) => this.sheets.has(t));
     const heads = await G.batchGet(this.sid, present.map((t) => G.rng(t, "A1:Z1")), "FORMATTED_VALUE");
-    const del = [];
     present.forEach((t, i) => {
+      // K zaplacení a Přehled jsou vždycky listy appky (Michal 2026-12-15), nikdy „… (appka)“
+      if (OWN_ALWAYS.includes(t)) return;
       const got = (heads[i][0] || []).map((v) => String(v).trim().toLowerCase());
-      // Přehled poznáme podle nadpisu, ostatní listy podle prvních tří sloupců hlavičky
-      // (tolerantně, ať starší nebo novější verze appky nezakládají „… (appka)“ zbytečně)
-      const mine = t === "Přehled" ? got.slice(0, 2).some((v) => v.startsWith("přehled") || v.startsWith("náklady podle"))
-        : APP_SHEETS[t][0].slice(0, 3).every((w, j) => sameHead(w.toLowerCase(), got[j]));
-      if (!mine) { this.names[t] = `${t} (appka)`; return; }
-      // dvojník „… (appka)“ od starší verze appky: listy K zaplacení a Přehled appka skládá z deníku, dvojník pryč
-      const alt = `${t} (appka)`;
-      if (["K zaplacení", "Přehled"].includes(t) && this.sheets.has(alt)) del.push(alt);
+      // ostatní poznáme podle prvních tří sloupců hlavičky (tolerantně k různým verzím appky)
+      const mine = APP_SHEETS[t][0].slice(0, 3).every((w, j) => sameHead(w.toLowerCase(), got[j]));
+      if (!mine) this.names[t] = `${t} (appka)`;
     });
+    // dvojníky od starších verzí appky pryč (data jsou v deníku, listy se při startu složí znovu)
+    const twins = [...this.sheets.keys()].filter((x) =>
+      /^(K zaplacení|Přehled) \(appka\)( \d+)?$/.test(x) || /^Očekávané příjmy( \(appka\))?( \d+)?$/.test(x));
+    const del = [];
+    for (const x of twins) {
+      if (x.startsWith("Očekávané")) {
+        const h = ((await G.getValues(this.sid, G.rng(x, "A1:D1"), "FORMATTED_VALUE"))[0] || []).map((v) => String(v).trim().toLowerCase());
+        if (h[0] !== "splatnost" || h[1] !== "co") continue; // cizí list nemažeme
+      }
+      del.push(x);
+    }
     if (del.length) {
       await G.batchUpdate(this.sid, del.map((t) => ({ deleteSheet: { sheetId: this.sheets.get(t).sheetId } })));
       for (const t of del) this.sheets.delete(t);
-      this.needKZ = true;
     }
     const missing = Object.keys(APP_SHEETS).filter((t) => !this.sheets.has(this.N(t)));
     if (!missing.length) return;
@@ -524,7 +534,7 @@ export class GoogleStore {
         link((d || x).files?.[0]), x.zaplaceno ? sheetSerial(x.zaplaceno) : "", d ? `${monthLabel(d.month)} č. ${d.num}` : x.zaplaceno ? `${monthLabel(x.month)} č. ${x.num}` : "", x.id];
     });
     await G.batchUpdate(this.sid, [{ updateCells: { range: { sheetId: p.sheetId, startRowIndex: 0, endRowIndex: 2000, startColumnIndex: 0, endColumnIndex: 11 }, fields: "userEnteredValue" } }]);
-    await G.updateValues(this.sid, G.rng(t, "A1"), [...APP_SHEETS["K zaplacení"], ...rows]);
+    await G.updateValues(this.sid, G.rng(t, "A1"), [KZ_COMPAT, ...APP_SHEETS["K zaplacení"], ...rows]);
   }
 
   /** Řádky měsíčního listu (z tabulky). */
@@ -1093,14 +1103,16 @@ export class GoogleStore {
     const ink = { red: 0.13, green: 0.13, blue: 0.13 };
     const grey = { red: 0.6, green: 0.6, blue: 0.6 };
     await G.batchUpdate(this.sid, [
-      { repeatCell: { range: R(0, 1, 0, 10), cell: { userEnteredFormat: { backgroundColor: YELLOW3, textFormat: { bold: true, foregroundColor: ink } } }, fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat" } },
+      // 1. řádek je skrytá hlavička pro starší verze appky, viditelná hlavička je ve 2. řádku
+      { updateDimensionProperties: { range: { sheetId: p.sheetId, dimension: "ROWS", startIndex: 0, endIndex: 1 }, properties: { hiddenByUser: true }, fields: "hiddenByUser" } },
+      { repeatCell: { range: R(1, 2, 0, 10), cell: { userEnteredFormat: { backgroundColor: YELLOW3, textFormat: { bold: true, foregroundColor: ink } } }, fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat" } },
       { repeatCell: { range: R(1, 2000, 0, 1), cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
       { repeatCell: { range: R(1, 2000, 2, 3), cell: { userEnteredFormat: { numberFormat: KC } }, fields: "userEnteredFormat.numberFormat" } },
       { repeatCell: { range: R(1, 2000, 3, 4), cell: { userEnteredFormat: { numberFormat: EUR_FMT } }, fields: "userEnteredFormat.numberFormat" } },
       { repeatCell: { range: R(1, 2000, 7, 8), cell: { userEnteredFormat: { textFormat: LINK_TEXT } }, fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } },
       { repeatCell: { range: R(1, 2000, 8, 9), cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
       { repeatCell: { range: R(0, 2000, 10, 11), cell: { userEnteredFormat: { textFormat: { foregroundColor: grey, fontSize: 8 } } }, fields: "userEnteredFormat.textFormat" } },
-      { updateSheetProperties: { properties: { sheetId: p.sheetId, gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } },
+      { updateSheetProperties: { properties: { sheetId: p.sheetId, gridProperties: { frozenRowCount: 2 } }, fields: "gridProperties.frozenRowCount" } },
       { updateDimensionProperties: { range: { sheetId: p.sheetId, dimension: "COLUMNS", startIndex: 1, endIndex: 2 }, properties: { pixelSize: 240 }, fields: "pixelSize" } },
       { updateDimensionProperties: { range: { sheetId: p.sheetId, dimension: "COLUMNS", startIndex: 7, endIndex: 8 }, properties: { pixelSize: 220 }, fields: "pixelSize" } },
     ]);
@@ -1446,6 +1458,8 @@ export class GoogleStore {
       style.push(kind); rows.push(["", b, c, d]);
     };
     push("title", "Přehled nákladů a příjmů");
+    // neviditelná značka v A1: podle ní list poznají i starší verze appky (jinak by zakládaly „Přehled (appka)“)
+    rows[0][0] = "přehled nákladů a příjmů";
     push("note", "aktualizuje appka gg doklady, ručně neupravovat");
     push("space");
     // shrnutí roku za celý rok (všechny měsíční listy, jako appka), příjmy do listopadu 2026 z Master sheetu
@@ -1492,11 +1506,11 @@ export class GoogleStore {
 
     const C = (hex) => ({ red: parseInt(hex.slice(1, 3), 16) / 255, green: parseInt(hex.slice(3, 5), 16) / 255, blue: parseInt(hex.slice(5, 7), 16) / 255 });
     const INK = C("#202124"), MUTED = C("#80868b"), LINE = C("#e8eaed"), RULE = C("#5f6368");
-    const OUT = C("#a50e0e"), IN = C("#137333"), WHITE = C("#ffffff"), SOFT = C("#f1f3f4"), LINE2 = C("#dadce0");
+    const OUT = C("#a50e0e"), IN = C("#137333"), WHITE = C("#ffffff"), SOFT = C("#fff2cc"), LINE2 = C("#dadce0");
     const FONT = "Inter";
     // vzhled řádku: label = sloupec B, num = C, line = linka pod řádkem
     const look = {
-      title: { bold: true }, note: { fg: MUTED, size: 9 },
+      title: { bold: true, size: 12 }, note: { fg: MUTED, size: 9 },
       head: { bold: true, line: RULE },
       out: { bold: true, num: OUT }, in: { bold: true, num: IN },
       minor: { fg: MUTED, num: MUTED }, exp: { italic: true, fg: MUTED, num: MUTED, bold: true },
@@ -1505,7 +1519,7 @@ export class GoogleStore {
       // shrnutí roku: stejné styly, jen jemně šedé pozadí, ať se odliší od měsíců
       yhead: { bold: true, line: RULE, bg: SOFT }, yout: { bold: true, num: OUT, bg: SOFT }, yin: { bold: true, num: IN, bg: SOFT },
       yminor: { fg: MUTED, num: MUTED, bg: SOFT }, yexp: { italic: true, fg: MUTED, num: MUTED, bold: true, bg: SOFT },
-      yres1: { bold: true, top: LINE2, bg: SOFT }, yres: { bold: true, bg: SOFT }, expItem: { indent: 1, italic: true, fg: MUTED, num: MUTED, line: LINE },
+      yres1: { top: LINE2, bg: SOFT }, yres: { bg: SOFT }, expItem: { indent: 1, italic: true, fg: MUTED, num: MUTED, line: LINE },
     };
     const R = (r0, r1, c0 = 0, c1 = 4) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
     const tf = (o) => ({ fontFamily: FONT, fontSize: o.size || 10, bold: !!o.bold, italic: !!o.italic, foregroundColor: o.fg || INK });
@@ -1522,6 +1536,7 @@ export class GoogleStore {
       if (l.line) fmt.push({ updateBorders: { range: R(r, r + 1, 1, 4), bottom: { style: "SOLID", color: l.line } } });
       if (l.top) fmt.push({ updateBorders: { range: R(r, r + 1, 1, 4), top: { style: "SOLID", color: l.top } } });
     });
+    fmt.push({ repeatCell: { range: R(0, 1, 0, 1), cell: { userEnteredFormat: { wrapStrategy: "CLIP", textFormat: { foregroundColor: WHITE, fontSize: 6 } } }, fields: "userEnteredFormat.wrapStrategy,userEnteredFormat.textFormat" } });
     // příklady u kategorie a splatnost šedě (jen část textu v buňce)
     for (const { r, from } of runs) {
       fmt.push({ updateCells: { range: R(r, r + 1, 1, 2), fields: "textFormatRuns", rows: [{ values: [{ textFormatRuns: [
@@ -1531,7 +1546,7 @@ export class GoogleStore {
     // výšky řádků: běžné 26 px, mezery mezi bloky menší
     const heights = [];
     style.forEach((k, r) => {
-      const px = k === "space" ? 14 : k === "gap" ? 8 : k === "head" || k === "yhead" ? 32 : 26;
+      const px = k === "title" ? 44 : k === "space" ? 14 : k === "gap" ? 8 : k === "head" || k === "yhead" ? 32 : 26;
       heights.push({ updateDimensionProperties: { range: { sheetId, dimension: "ROWS", startIndex: r, endIndex: r + 1 }, properties: { pixelSize: px }, fields: "pixelSize" } });
     });
     // nejdřív list vyčistit (je celý appky), pak zapsat a naformátovat
