@@ -74,6 +74,9 @@ export class GoogleStore {
     try { await this.styleZapujcky(); } catch (e) { this.warnings.push(`list Zápůjčky se nepodařilo upravit: ${e.message}`); }
     try { await this.styleKZaplaceni(); } catch (e) { this.warnings.push(`list K zaplacení se nepodařilo upravit: ${e.message}`); }
     try { await this.styleOcekavane(); } catch (e) { this.warnings.push(`list Očekávané příjmy se nepodařilo upravit: ${e.message}`); }
+    for (const m of [...new Set(this.db.doklady.map((d) => d.month))].filter((m) => m >= "2026-12")) {
+      try { await this.resequence(m); } catch (e) { this.warnings.push(`seřazení ${m} podle data se nepovedlo: ${e.message}`); }
+    }
     try { await this.migrateCategoryToG(); } catch (e) { this.warnings.push(`přesun kategorií do sloupce G se nepovedl: ${e.message}`); }
     return this;
   }
@@ -569,8 +572,9 @@ export class GoogleStore {
       await G.appendValues(this.sid, G.rng(this.N("Pokladna"), "A:F"), [[monthLabel(month), rec.num, rec.co, rec.kolik, rec.platil || "", rec.kdy]]);
     }
     await this.log("doklad", id, stripThumbs(full));
+    try { await this.resequence(month); } catch (e) { this.warnings.push(`seřazení dokladů podle data se nepovedlo: ${e.message}`); }
     try { await this.rebuildPrehled(); } catch (e) { this.warnings.push(`přehled se nepodařilo obnovit: ${e.message}`); }
-    return full;
+    return this.db.doklady.find((x) => x.id === id) || full;
   }
 
   async writeRow(month, d, opts = {}) {
@@ -721,6 +725,128 @@ export class GoogleStore {
     return this.db.doklady.find((x) => x.id === id);
   }
 
+  /**
+   * Úprava dokladu nahraného appkou (Michal o to požádal 2026-12-15): přepíše jeho řádek v měsíčním listu
+   * (B–I, číslo a odkaz zůstávají), u změny karta ↔ pokladna přesune soubory do druhé složky a list
+   * Pokladna dostane opravný řádek. Datum jen v rámci stejného měsíce.
+   */
+  async updateDoklad(id, patch) {
+    const d = this.db.doklady.find((x) => x.id === id);
+    if (!d) throw new Error("upravit jde jen doklad nahraný appkou. řádek zapsaný ručně uprav v tabulce.");
+    if (patch.kdy && monthOf(patch.kdy) !== d.month) throw new Error("datum musí zůstat ve stejném měsíci. když doklad patří jinam, smaž ho a nahraj znovu.");
+    const upd = { ...d, ...patch };
+    const { r, title } = await this.findOwnRow(d);
+    if (!r) throw new Error(`doklad ${d.num} jsem v listu „${title}“ nenašel, nic jsem nezměnil`);
+    let files = d.files || [];
+    const wasP = d.uhrada === "pokladna", isP = upd.uhrada === "pokladna";
+    if (wasP !== isP && files.length) {
+      const folders = await this.ensureMonthFolders(d.month);
+      const to = isP ? folders.pokladna : folders.karta, from = isP ? folders.karta : folders.pokladna;
+      const moved = [];
+      for (const f of files) {
+        if (!f.id) { moved.push(f); continue; }
+        try { const res = await G.moveFile(f.id, f.name, to, f.folder || from); moved.push({ ...f, folder: to, url: res.webViewLink || f.url }); }
+        catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přesunout: ${e.message}`); moved.push(f); }
+      }
+      files = moved;
+    }
+    upd.files = files;
+    await G.updateValues(this.sid, G.rng(title, `B${r.row + 1}:I${r.row + 1}`), [rowValues(upd, files[0]?.url, this.S).slice(1)]);
+    if (!d.osobni && (wasP || isP) && (wasP !== isP || d.kolik !== upd.kolik || d.platil !== upd.platil)) {
+      const rows = [];
+      if (wasP) rows.push([monthLabel(d.month), d.num, `oprava: ${d.co}`, -Number(d.kolik), d.platil || "", d.kdy]);
+      if (isP) rows.push([monthLabel(d.month), d.num, upd.co, Number(upd.kolik), upd.platil || "", upd.kdy]);
+      await G.appendValues(this.sid, G.rng(this.N("Pokladna"), "A:F"), rows);
+    }
+    const { co, kolik, eur, kdy, uhrada, platil, kategorie, akce, pozn } = upd;
+    await this.log("doklad", id, { co, kolik, eur, kdy, uhrada, platil, kategorie, akce, pozn, files });
+    this.monthCache.delete(d.month);
+    if (kdy !== d.kdy) { try { await this.resequence(d.month); } catch (e) { this.warnings.push(`seřazení podle data se nepovedlo: ${e.message}`); } }
+    try { await this.rebuildPrehled(); } catch { /* nevadí */ }
+    return this.db.doklady.find((x) => x.id === id);
+  }
+
+  /** Číslo, které doklad s tímhle datem dostane (podle data zaplacení mezi doklady měsíce). */
+  async numberForDate(month, kdy) {
+    const all = await this.doklady(month);
+    return numberByDate(all.filter((d) => d.num != null).map((d) => ({ num: d.num, kdy: d.kdy, own: !d.fromSheet })), kdy).num;
+  }
+
+  /**
+   * Seřadí doklady appky v měsíci podle data zaplacení (Michal 2026-12-15): čísla se přidělí znovu
+   * (stejná sada čísel, jen v pořadí podle data), soubory se přejmenují a řádky v listu se přeskládají
+   * tak, aby šly po sobě. Obsah řádků se jen přesouvá tak, jak je v tabulce (i s ručními úpravami),
+   * mění se jen číslo v A. Když jsou v měsíci čísla zapsaná ručně, nic se nemění.
+   */
+  async resequence(month) {
+    const { rows, title, layout } = await this.sheetRows(month, true);
+    if (!layout?.std) return 0;
+    const own = this.db.doklady.filter((d) => d.month === month && d.num != null);
+    if (own.length < 2) return 0;
+    const used = new Set();
+    const slotOf = new Map();
+    for (const d of own) {
+      const r = rows.find((x) => !used.has(x.row) && x.num === Number(d.num) && !!x.mimo === !!d.mimo) || rows.find((x) => !used.has(x.row) && x.num === Number(d.num));
+      if (!r) { this.warnings.push(`doklad ${d.num} (${d.co}) jsem v listu nenašel, pořadí podle data jsem nechal být`); return 0; }
+      used.add(r.row); slotOf.set(d.id, r.row);
+    }
+    if (rows.some((r) => r.num != null && !used.has(r.row))) return 0; // ručně číslované řádky: nesahat
+    const sorted = [...own].sort((a, b) => (a.kdy < b.kdy ? -1 : a.kdy > b.kdy ? 1 : a.num - b.num));
+    const nums = own.map((d) => Number(d.num)).sort((a, b) => a - b);
+    const newNum = new Map(sorted.map((d, i) => [d.id, nums[i]]));
+    if (own.every((d) => newNum.get(d.id) === Number(d.num))) return 0;
+    // obsah řádků tak, jak je v tabulce
+    const rowIdx = [...slotOf.values()];
+    const minR = Math.min(...rowIdx), maxR = Math.max(...rowIdx);
+    const block = await G.getFormulas(this.sid, G.rng(title, `A${minR + 1}:I${maxR + 1}`));
+    // text, který by Sheets při zápisu převedly na číslo nebo datum (např. „12/1“), zůstane textem
+    const keepText = (x) => (typeof x === "string" && !x.startsWith("=") && /^[\s\d+\-.,/:]/.test(x) && x.trim() !== "" ? `'${x}` : x);
+    const content = (row) => { const v = (block[row - minR] || []).map(keepText); while (v.length < 9) v.push(""); return v; };
+    const props = this.sheets.get(title);
+    const writes = [], fmt = [];
+    // každý blok (firemní / osobní) zvlášť: sloty seřazené podle řádku, doklady podle nového čísla
+    for (const mimo of [false, true]) {
+      const group = own.filter((d) => !!d.mimo === mimo);
+      const slots = group.map((d) => slotOf.get(d.id)).sort((a, b) => a - b);
+      const byNum = [...group].sort((a, b) => newNum.get(a.id) - newNum.get(b.id));
+      byNum.forEach((d, k) => {
+        const v = content(slotOf.get(d.id));
+        const nn = newNum.get(d.id);
+        const url = d.files?.[0]?.url;
+        v[0] = url ? `=HYPERLINK(${fstr(url)}${this.S}${nn})` : nn;
+        writes.push({ row: slots[k], v });
+        fmt.push({ repeatCell: { range: { sheetId: props.sheetId, startRowIndex: slots[k], endRowIndex: slots[k] + 1, startColumnIndex: 0, endColumnIndex: 1 },
+          cell: { userEnteredFormat: { textFormat: url ? LINK_TEXT : { foregroundColor: { red: 0.13, green: 0.13, blue: 0.13 }, underline: false } } },
+          fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } });
+      });
+    }
+    // soubory: RRRR-MM_NN… podle nového čísla
+    const changed = own.filter((d) => newNum.get(d.id) !== Number(d.num));
+    const fileUpd = new Map();
+    for (const d of changed) {
+      const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(newNum.get(d.id)).padStart(2, "0")}`;
+      const files = [];
+      for (const f of d.files || []) {
+        const name = String(f.name).startsWith(from) ? to + String(f.name).slice(from.length) : f.name;
+        if (f.id && name !== f.name) { try { await G.renameFile(f.id, name); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přejmenovat: ${e.message}`); } }
+        files.push({ ...f, name });
+      }
+      fileUpd.set(d.id, files);
+    }
+    // zapisují se jen řádky dokladů appky (souvislé úseky najednou), cizí řádky mezi nimi zůstanou netknuté
+    const ws = writes.sort((a, b) => a.row - b.row);
+    for (let i = 0; i < ws.length;) {
+      let j = i;
+      while (j + 1 < ws.length && ws[j + 1].row === ws[j].row + 1) j++;
+      await G.updateValues(this.sid, G.rng(title, `A${ws[i].row + 1}:I${ws[j].row + 1}`), ws.slice(i, j + 1).map((w) => w.v));
+      i = j + 1;
+    }
+    await G.batchUpdate(this.sid, fmt);
+    for (const d of changed) await this.log("doklad", d.id, { num: newNum.get(d.id), files: fileUpd.get(d.id) });
+    this.monthCache.delete(month);
+    return changed.length;
+  }
+
   /** Oprava data podle výpisu (po potvrzení uživatelem): sloupec F v měsíčním listu. */
   async fixDate(id, kdy) {
     const d = this.db.doklady.find((x) => x.id === id);
@@ -730,6 +856,7 @@ export class GoogleStore {
     if (r) await G.updateValues(this.sid, G.rng(title, `F${r.row + 1}`), [[kdy]]);
     await this.log("doklad", id, { kdy, kdyPuvodne: d.kdyPuvodne || d.kdy });
     this.monthCache.delete(d.month);
+    try { await this.resequence(d.month); } catch (e) { this.warnings.push(`seřazení podle data se nepovedlo: ${e.message}`); }
     return this.db.doklady.find((x) => x.id === id);
   }
 
@@ -834,6 +961,7 @@ export class GoogleStore {
     }
     await this.log("doklad", dId, stripThumbs(full));
     await this.log("faktura", id, { zaplaceno: pay.kdy, doklad: dId, num, month });
+    try { await this.resequence(month); } catch (e) { this.warnings.push(`seřazení podle data se nepovedlo: ${e.message}`); }
     try {
       const r = await this.fakturaRow(id);
       if (r) await G.updateValues(this.sid, G.rng(this.N("K zaplacení"), `H${r}:J${r}`), [[
@@ -841,7 +969,7 @@ export class GoogleStore {
       ]]);
     } catch (e) { this.warnings.push(`v listu K zaplacení se nepodařilo označit zaplacení: ${e.message}`); }
     try { await this.rebuildPrehled(); } catch { /* nevadí */ }
-    return { doklad: full, moved };
+    return { doklad: this.db.doklady.find((x) => x.id === dId) || full, moved };
   }
 
   /** Smazání nezaplacené faktury nahrané omylem (dvojí potvrzení v appce): soubory do koše, v listu „smazáno“. */

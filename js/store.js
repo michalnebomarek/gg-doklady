@@ -71,12 +71,30 @@ export class DemoStore {
     return nextNumber(this.db.doklady.filter((d) => d.month === month));
   }
 
+  async numberForDate(month, kdy) {
+    return numberByDate(this.db.doklady.filter((d) => d.month === month).map((d) => ({ num: d.num, kdy: d.kdy, own: true })), kdy).num;
+  }
+
+  /** Čísla dokladů v měsíci podle data zaplacení (stejná sada čísel, soubory se přejmenují). */
+  resequence(month) {
+    const own = this.db.doklady.filter((d) => d.month === month && d.num != null);
+    const nums = own.map((d) => Number(d.num)).sort((a, b) => a - b);
+    const sorted = [...own].sort((a, b) => (a.kdy < b.kdy ? -1 : a.kdy > b.kdy ? 1 : a.num - b.num));
+    sorted.forEach((d, i) => {
+      if (Number(d.num) === nums[i]) return;
+      const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(nums[i]).padStart(2, "0")}`;
+      d.files = (d.files || []).map((f) => ({ ...f, name: String(f.name).startsWith(from) ? to + String(f.name).slice(from.length) : f.name }));
+      d.num = nums[i];
+    });
+  }
+
   /** Uloží nový doklad. files: [{ name, mime, size, thumb }] (jen popis, obsah souboru zkušební režim neukládá). */
   async addDoklad(d) {
     const { blobs, ...data } = d; // obsah souborů zkušební režim neukládá
     const month = monthOf(data.kdy);
     const rec = { ...data, id: `local-${Date.now()}`, month };
     this.db.doklady.push(rec);
+    this.resequence(month);
     this.save();
     return rec;
   }
@@ -102,6 +120,16 @@ export class DemoStore {
       x.files = (x.files || []).map((f) => ({ ...f, name: String(f.name).replace(from, to) }));
     }
     this.save();
+  }
+
+  async updateDoklad(id, patch) {
+    const d = this.db.doklady.find((x) => x.id === id);
+    if (!d) throw new Error("doklad nenalezen");
+    if (patch.kdy && monthOf(patch.kdy) !== d.month) throw new Error("datum musí zůstat ve stejném měsíci");
+    Object.assign(d, patch);
+    this.resequence(d.month);
+    this.save();
+    return d;
   }
 
   async removeFile(id, fileId) {
@@ -147,7 +175,8 @@ export class DemoStore {
     const { id: _x, splatnost, ...base } = fa;
     const rec = { ...base, num: plan.num, kdy: pay.kdy, kolik: pay.kolik ?? fa.kolik, uhrada: pay.uhrada, platil: pay.uhrada === "pokladna" ? pay.platil : null, files, month, id: `local-${Date.now()}`, faktura: { id, splatnost } };
     this.db.doklady.push(rec);
-    Object.assign(fa, { zaplaceno: pay.kdy, doklad: rec.id, num: plan.num, month });
+    this.resequence(month);
+    Object.assign(fa, { zaplaceno: pay.kdy, doklad: rec.id, num: rec.num, month });
     this.save();
     return { doklad: rec, moved };
   }
@@ -245,6 +274,7 @@ export class DemoStore {
     if (!d) throw new Error("doklad nenalezen");
     d.kdyPuvodne = d.kdyPuvodne || d.kdy;
     d.kdy = kdy;
+    this.resequence(d.month);
     this.save();
     return d;
   }
