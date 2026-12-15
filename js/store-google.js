@@ -1448,20 +1448,23 @@ export class GoogleStore {
     push("title", "Přehled nákladů a příjmů");
     push("note", "aktualizuje appka gg doklady, ručně neupravovat");
     push("space");
-    const years = [...new Set(data.map((d) => d.m.slice(0, 4)))];
+    // shrnutí roku za celý rok (všechny měsíční listy, jako appka), příjmy do listopadu 2026 z Master sheetu
+    const allDocs = await this.allMonthDoklady();
+    const mi = await this.masterIncome().catch(() => ({ items: [] }));
+    const years = [...new Set([...data.map((d) => d.m.slice(0, 4)), ...allDocs.map((d) => String(d.month || "").slice(0, 4))])]
+      .filter((y) => y && y <= now.slice(0, 4)).sort().reverse();
     for (const y of years) {
-      const ds = data.filter((d) => d.m.slice(0, 4) === y);
-      const t = (k) => ds.reduce((a, d) => a + d[k], 0);
-      const expY = sum(ds.flatMap((d) => d.exp));
-      const months = ds.filter((d) => d.provozni || d.osobni || d.prijmy).map((d) => d.m).sort();
-      const first = months[0] || ds[0].m;
-      push("head", first > `${y}-01` ? `${y} (od ${GEN[Number(first.slice(5)) - 1]})` : y);
-      push("out", "Provozní výdaje", t("provozni"));
-      if (t("osobni")) push("minor", "Osobní výdaje", t("osobni"));
-      push("in", "Příjmy", t("prijmy"));
-      if (expY) push("exp", "Očekávané příjmy", expY);
-      push("res1", "Čistý zůstatek", t("prijmy") - t("provozni") - t("osobni"));
-      push("res", "Provozní zisk", t("prijmy") - t("provozni"));
+      const docs = allDocs.filter((d) => String(d.month || "").startsWith(y));
+      const provozni = sum(docs.filter((d) => !d.mimo)), osobni = sum(docs.filter((d) => d.mimo));
+      const prijmy = sum(this.db.prijmy.filter((p) => String(p.month).startsWith(y))) + (y === "2026" ? sum(mi.items || []) : 0);
+      const expY = sum(data.filter((d) => d.m.startsWith(y)).flatMap((d) => d.exp));
+      push("yhead", y);
+      push("yout", "Provozní výdaje", provozni);
+      if (osobni) push("yminor", "Osobní výdaje", osobni);
+      push("yin", "Příjmy", prijmy);
+      if (expY) push("yexp", "Očekávané příjmy", expY);
+      push("yres1", "Čistý zůstatek", prijmy - provozni - osobni);
+      push("yres", "Provozní zisk", prijmy - provozni);
       push("space"); push("space");
     }
     for (const d of data) {
@@ -1489,7 +1492,7 @@ export class GoogleStore {
 
     const C = (hex) => ({ red: parseInt(hex.slice(1, 3), 16) / 255, green: parseInt(hex.slice(3, 5), 16) / 255, blue: parseInt(hex.slice(5, 7), 16) / 255 });
     const INK = C("#202124"), MUTED = C("#80868b"), LINE = C("#e8eaed"), RULE = C("#5f6368");
-    const OUT = C("#a50e0e"), IN = C("#137333"), WHITE = C("#ffffff");
+    const OUT = C("#a50e0e"), IN = C("#137333"), WHITE = C("#ffffff"), SOFT = C("#f1f3f4"), LINE2 = C("#dadce0");
     const FONT = "Inter";
     // vzhled řádku: label = sloupec B, num = C, line = linka pod řádkem
     const look = {
@@ -1498,7 +1501,11 @@ export class GoogleStore {
       out: { bold: true, num: OUT }, in: { bold: true, num: IN },
       minor: { fg: MUTED, num: MUTED }, exp: { italic: true, fg: MUTED, num: MUTED, bold: true },
       res1: { bold: true, top: LINE }, res: { bold: true },
-      item: { indent: 1, line: LINE, pct: true }, expItem: { indent: 1, italic: true, fg: MUTED, num: MUTED, line: LINE },
+      item: { indent: 1, line: LINE, pct: true },
+      // shrnutí roku: stejné styly, jen jemně šedé pozadí, ať se odliší od měsíců
+      yhead: { bold: true, line: RULE, bg: SOFT }, yout: { bold: true, num: OUT, bg: SOFT }, yin: { bold: true, num: IN, bg: SOFT },
+      yminor: { fg: MUTED, num: MUTED, bg: SOFT }, yexp: { italic: true, fg: MUTED, num: MUTED, bold: true, bg: SOFT },
+      yres1: { bold: true, top: LINE2, bg: SOFT }, yres: { bold: true, bg: SOFT }, expItem: { indent: 1, italic: true, fg: MUTED, num: MUTED, line: LINE },
     };
     const R = (r0, r1, c0 = 0, c1 = 4) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
     const tf = (o) => ({ fontFamily: FONT, fontSize: o.size || 10, bold: !!o.bold, italic: !!o.italic, foregroundColor: o.fg || INK });
@@ -1508,6 +1515,7 @@ export class GoogleStore {
     style.forEach((k, r) => {
       const l = look[k];
       if (!l) return;
+      if (l.bg) fmt.push({ repeatCell: { range: R(r, r + 1, 1, 4), cell: { userEnteredFormat: { backgroundColor: l.bg } }, fields: "userEnteredFormat.backgroundColor" } });
       fmt.push({ repeatCell: { range: R(r, r + 1, 1, 2), cell: { userEnteredFormat: { textFormat: tf(l), padding: { left: 4 + 16 * (l.indent || 0), right: 8, top: 2, bottom: 2 } } }, fields: "userEnteredFormat.textFormat,userEnteredFormat.padding" } });
       if (rows[r][2] !== "") fmt.push({ repeatCell: { range: R(r, r + 1, 2, 3), cell: { userEnteredFormat: { numberFormat: KC, horizontalAlignment: "RIGHT", textFormat: tf({ ...l, fg: l.num || l.fg || INK }) } }, fields: "userEnteredFormat.numberFormat,userEnteredFormat.horizontalAlignment,userEnteredFormat.textFormat" } });
       if (l.pct && rows[r][3] !== "") fmt.push({ repeatCell: { range: R(r, r + 1, 3, 4), cell: { userEnteredFormat: { numberFormat: { type: "PERCENT", pattern: "0 %" }, horizontalAlignment: "RIGHT", textFormat: tf({ fg: MUTED, size: 9 }) } }, fields: "userEnteredFormat.numberFormat,userEnteredFormat.horizontalAlignment,userEnteredFormat.textFormat" } });
@@ -1523,7 +1531,7 @@ export class GoogleStore {
     // výšky řádků: běžné 26 px, mezery mezi bloky menší
     const heights = [];
     style.forEach((k, r) => {
-      const px = k === "space" ? 14 : k === "gap" ? 8 : k === "head" ? 32 : 26;
+      const px = k === "space" ? 14 : k === "gap" ? 8 : k === "head" || k === "yhead" ? 32 : 26;
       heights.push({ updateDimensionProperties: { range: { sheetId, dimension: "ROWS", startIndex: r, endIndex: r + 1 }, properties: { pixelSize: px }, fields: "pixelSize" } });
     });
     // nejdřív list vyčistit (je celý appky), pak zapsat a naformátovat
