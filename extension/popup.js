@@ -84,23 +84,27 @@ async function main() {
   $main.innerHTML = `
     ${info.subject ? `<p class="subj">${esc(info.subject)}</p>` : ""}
     ${info.sender ? `<p class="muted small">od: ${esc(info.sender)}</p>` : ""}
-    <ul>${atts.map((a, i) => `<li><span class="ext">${esc(extOf(a.name) || "?")}</span><span title="${esc(a.name)}">${esc(a.name)}</span><button data-i="${i}">do appky</button></li>`).join("")}</ul>
-    <p class="muted small">otevře se appka s vyplněným dokladem. tam vybereš, jestli je zaplacený, nebo ho uložíš k zaplacení se splatností.</p>
+    <p class="muted small">${atts.length > 1 ? "přílohy z celé konverzace, vyber tu správnou." : "příloha e-mailu."} <b>výdaj</b> = faktura nebo účtenka, kterou platíš. <b>příjem</b> = tvoje vydaná faktura.</p>
+    <ul>${atts.map((a, i) => `<li class="att"><div class="nm"><span class="ext">${esc(extOf(a.name) || "?")}</span><span title="${esc(a.name)}">${esc(a.name)}</span>${a.opened ? `<small class="muted">otevřená</small>` : ""}</div>
+      <div class="bt"><button data-i="${i}" data-kind="vydaj">výdaj</button><button class="sec" data-i="${i}" data-kind="prijem">příjem</button></div></li>`).join("")}</ul>
+    <p class="muted small">otevře se appka s vyplněným formulářem. u výdaje vybereš zaplaceno nebo k zaplacení, u příjmu přišlo (a kdy) nebo očekávám platbu.</p>
     <div id="err"></div>`;
   $main.onclick = async (e) => {
     const b = e.target.closest("button[data-i]");
     if (!b) return;
     const att = atts[Number(b.dataset.i)];
+    const kind = b.dataset.kind === "prijem" ? "prijem" : "vydaj";
+    const label = b.textContent;
     $main.querySelectorAll("button").forEach((x) => (x.disabled = true));
     b.textContent = "stahuju…";
     try {
       const b64 = await download(tab.id, att);
-      await chrome.storage.local.set({ pending: { name: att.name, mime: att.mime || "", b64, subject: info.subject || "", sender: info.sender || "", at: Date.now() } });
+      await chrome.storage.local.set({ pending: { kind, name: att.name, mime: att.mime || "", b64, subject: info.subject || "", sender: info.sender || "", at: Date.now() } });
       await openApp();
     } catch (err) {
       document.getElementById("err").innerHTML = `<p class="msg"><span class="dot"></span>přílohu se nepodařilo stáhnout (${esc(err.message)}). stáhni ji ručně a nahraj v appce.</p><p><button data-act="app">otevřít appku</button></p>`;
       $main.querySelectorAll("button[data-i]").forEach((x) => (x.disabled = false));
-      b.textContent = "do appky";
+      b.textContent = label;
     }
   };
 }

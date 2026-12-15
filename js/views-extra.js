@@ -2,6 +2,7 @@
 import * as f from "./format.js";
 import { decodeStatement, demoGPC, matchExpected, parseGPC, parseStatement, reconcile } from "./bank.js";
 import { extensionOf, monthOf, numberGaps, parseAmount } from "./logic.js";
+import { FALLBACK_CATEGORY } from "./defaults.js";
 import { $view, ICON, esc, h, pickFile, showSheet, state, store, toast } from "./ui.js";
 
 export { showSheet };
@@ -43,10 +44,33 @@ export async function otherPaymentActions(tx, after) {
       },
     })),
     { label: "výběr hotovosti z karty", act: async () => { await addVyber(Math.abs(tx.amount), tx.date, ""); after(); } },
-    { label: "poplatek banky (doklad je výpis)", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "poplatek banky" }); after(); } },
+    { label: "poplatek banky (doklad je výpis)", act: async () => { await addBez(tx, "poplatek banky"); after(); } },
     { label: "vrácení zápůjčky", act: () => (location.hash = "#/zapujcky") },
-    { label: "jiné, bez dokladu", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "bez dokladu" }); after(); } },
+    { label: "jiné, bez dokladu (zapíše se do dokladů)", act: () => openBez(tx) },
+    { label: "nepatří do účetnictví (nezapisovat)", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "nezapisovat" }); after(); } },
   ]);
+}
+
+/** Platba bez dokladu jedním klepnutím (poplatek banky): doklad bez souboru, dokladem je výpis. */
+async function addBez(tx, label) {
+  const month = monthOf(tx.date);
+  if (store.hasMonthFolders && !store.hasMonthFolders(month) && store.ensureMonthFolders) await store.ensureMonthFolders(month);
+  const cats = await store.categories();
+  const kat = cats.find((c) => /poplat|admin/i.test(c.name))?.name || FALLBACK_CATEGORY;
+  await store.resolve(tx.id, null);
+  const rec = await store.addDoklad({
+    typ: "bez", num: await store.nextNumber(month), co: label, kolik: Math.abs(tx.amount), eur: null, kdy: tx.date,
+    uhrada: "karta", platil: null, pozn: "bez dokladu, dokladem je výpis z banky", kategorie: kat, akce: null, files: [], vs: tx.vs || null,
+  });
+  toast(`zapsáno jako doklad č. ${rec.num} bez dokladu`);
+  return rec;
+}
+
+/** Platba bez dokladu přes formulář (kategorie, akce…): uloží se jako doklad bez souboru, který soubor nepotřebuje. */
+export function openBez(tx, back = `#/kontrola/${monthOf(tx.date)}`) {
+  state.pending = [];
+  state.prefill = { co: tx.name || "", kolik: Math.abs(tx.amount), kdy: tx.date, vs: tx.vs, back, bez: true, unresolve: tx.id };
+  location.hash = "#/novy";
 }
 
 async function checkMonth(month) {
@@ -91,6 +115,7 @@ export async function viewKontrola(month) {
   const issues = c.res ? c.res.unmatchedTx : [];
   const out = issues.filter((t) => t.amount < 0);
   const inc = issues.filter((t) => t.amount > 0);
+  const ignored = c.st ? c.st.txs.filter((t) => c.resolved[t.id]?.type === "ignore") : [];
   // vydané faktury, na které čekáme: platby z výpisu, které k nim sedí
   const expMatches = matchExpected(inc, await store.ocekavane());
   const expByTx = new Map(expMatches.map((m) => [m.tx.id, m.exp]));
@@ -117,7 +142,7 @@ export async function viewKontrola(month) {
 
       ${out.length ? h`<h2 class="section-h">platby kartou bez dokladu · ${out.length}</h2>
         <div class="list">${out.map((tx) => txRow(tx, `
-          <button class="chip" data-tx="${esc(tx.id)}" data-do="doklad">přidat doklad</button>
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="doklad">zapsat, doklad dodám</button>
           <button class="chip" data-tx="${esc(tx.id)}" data-do="vyber">výběr hotovosti</button>
           <button class="chip" data-tx="${esc(tx.id)}" data-do="more">jiné…</button>`)).join("")}</div>` : ""}
 
@@ -127,9 +152,15 @@ export async function viewKontrola(month) {
 
       ${inc.filter((t) => !expByTx.has(t.id)).length ? h`<h2 class="section-h">příchozí platby, které appka nezná · ${inc.filter((t) => !expByTx.has(t.id)).length}</h2>
         <div class="list">${inc.filter((t) => !expByTx.has(t.id)).map((tx) => txRow(tx, `
-          <button class="chip" data-tx="${esc(tx.id)}" data-do="prijem">je to příjem</button>
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="prijem">zapsat jako příjem</button>
           <button class="chip" data-tx="${esc(tx.id)}" data-do="zapujcka">zápůjčka</button>
-          <button class="chip" data-tx="${esc(tx.id)}" data-do="ignore">bez dokladu</button>`)).join("")}</div>` : ""}
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="ignore">nezapisovat</button>`)).join("")}</div>` : ""}
+
+      ${ignored.length ? h`<h2 class="section-h mt">nezapsané do účetnictví · ${ignored.length}</h2>
+        <p class="muted small">tyhle platby jsi označil, že se nezapisují, takže nejsou v dokladech ani v příjmech. když do účetnictví patří, zapiš je.</p>
+        <div class="list">${ignored.map((tx) => txRow(tx, `
+          ${tx.amount < 0 ? `<button class="chip on" data-tx="${esc(tx.id)}" data-do="bez">zapsat do dokladů</button>` : `<button class="chip on" data-tx="${esc(tx.id)}" data-do="prijem">zapsat jako příjem</button>`}
+          <button class="chip" data-tx="${esc(tx.id)}" data-do="unignore">vrátit mezi nevyřešené</button>`)).join("")}</div>` : ""}
 
       ${c.dateIssues.length ? h`<h2 class="section-h">datum platby nesedí · ${c.dateIssues.length}</h2>
         <div class="list">${c.dateIssues.map((m) => h`<div class="row">
@@ -242,7 +273,15 @@ export async function viewKontrola(month) {
         await addVyber(amount, tx.date, "");
         viewKontrola(month);
         break;
+      case "bez":
+        openBez(tx, back);
+        break;
+      case "unignore":
+        await store.resolve(tx.id, null);
+        viewKontrola(month);
+        break;
       case "prijem":
+        if (c.resolved[tx.id]) await store.resolve(tx.id, null);
         state.prefill = { co: tx.name, kolik: amount, kdy: tx.date, back };
         location.hash = `#/prijem/${monthOf(tx.date)}`;
         break;
@@ -251,7 +290,7 @@ export async function viewKontrola(month) {
         location.hash = "#/zapujcka/nova";
         break;
       case "ignore":
-        await store.resolve(tx.id, { type: "ignore", label: "bez dokladu" });
+        await store.resolve(tx.id, { type: "ignore", label: "nezapisovat" });
         viewKontrola(month);
         break;
       case "more":

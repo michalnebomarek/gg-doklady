@@ -16,7 +16,7 @@
       const bin = atob(pending.b64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      window.postMessage({ source: "gg-ext", type: "file", name: pending.name, mime: pending.mime, bytes: bytes.buffer, subject: pending.subject || "", sender: pending.sender || "" }, ORIGIN, [bytes.buffer]);
+      window.postMessage({ source: "gg-ext", type: "file", kind: pending.kind || "vydaj", name: pending.name, mime: pending.mime, bytes: bytes.buffer, subject: pending.subject || "", sender: pending.sender || "" }, ORIGIN, [bytes.buffer]);
     } finally {
       busy = false;
     }

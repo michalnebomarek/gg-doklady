@@ -29,7 +29,7 @@ async function viewDoklady(month) {
   const t = monthTotals(list);
   const gaps = numberGaps(all);
   const dupNums = duplicateNumbers(all);
-  const needsFile = (d) => d.typ !== "vyber" && !d.fromSheet && !(d.files || []).length;
+  const needsFile = (d) => d.typ !== "vyber" && d.typ !== "bez" && !d.fromSheet && !(d.files || []).length;
   const noFile = list.filter(needsFile);
   const shown = list.filter((d) =>
     state.filter === "karta" ? d.uhrada !== "pokladna"
@@ -60,6 +60,7 @@ async function viewDoklady(month) {
             <div class="acts">
               <button class="chip on" data-pay="${esc(tx.id)}" data-how="camera">${ICON.camera}vyfotit doklad</button>
               <button class="chip" data-pay="${esc(tx.id)}" data-how="pick">soubor</button>
+              <button class="chip" data-pay="${esc(tx.id)}" data-how="later">zapsat, doklad dodám</button>
               <button class="chip" data-pay="${esc(tx.id)}" data-how="other">jiné…</button>
             </div></div>
           <div class="r">${f.kc(Math.abs(tx.amount))}</div></div>`).join("")}</div>` : ""}
@@ -72,7 +73,7 @@ async function viewDoklady(month) {
           <span class="no">${d.num ?? "–"}</span>
           <div class="t">
             <div class="name">${esc(d.co)}</div>
-            <div class="meta">${f.dateShort(d.kdy)} · ${uhradaText(d)}${d.typ === "vyber" ? ` <span class="pill">výběr hotovosti</span>` : needsFile(d) ? ` <span class="pill warn">chybí soubor</span>` : ""}</div>
+            <div class="meta">${f.dateShort(d.kdy)} · ${uhradaText(d)}${d.typ === "vyber" ? ` <span class="pill">výběr hotovosti</span>` : d.typ === "bez" ? ` <span class="pill">bez dokladu</span>` : needsFile(d) ? ` <span class="pill warn">chybí soubor</span>` : ""}</div>
           </div>
           <div class="r">${f.kc(d.kolik)}${d.eur ? `<small>${f.eur(d.eur)}</small>` : ""}</div>
         </a>`).join("")}</div>`
@@ -100,6 +101,7 @@ async function viewDoklady(month) {
       if (pay.dataset.how === "other") return otherPaymentActions(tx, () => viewDoklady(month));
       state.prefill = { co: tx.name, kolik: Math.abs(tx.amount), kdy: tx.date, vs: tx.vs, back: `#/doklady/${month}` };
       state.pendingFor = "doklad";
+      if (pay.dataset.how === "later") { state.pending = []; location.hash = "#/novy"; return; }
       document.getElementById(pay.dataset.how === "camera" ? "camera" : "pick").click();
       return;
     }
@@ -290,7 +292,7 @@ async function viewNovy() {
         <button type="button" class="back plain" data-act="cancel">${ICON.left}zpět</button>
         <h1 class="title">nový doklad</h1>
       </main>
-      <div class="preview">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="file"><b>${esc(extensionOf(files[0].name, files[0].type))}</b>${esc(files[0].name)}</div>` : `<div class="file">zatím bez souboru<div class="hrow center mt"><button type="button" class="btn small" data-act="nf-camera">${ICON.camera}vyfotit</button><button type="button" class="btn sec small" data-act="nf-pick">${ICON.upload}soubor</button></div></div>`}</div>
+      <div class="preview">${previewUrl ? `<img src="${previewUrl}" alt="náhled dokladu">` : files.length ? `<div class="file"><b>${esc(extensionOf(files[0].name, files[0].type))}</b>${esc(files[0].name)}</div>` : `<div class="file">${pre?.bez ? "bez dokladu (dokladem je výpis z banky)" : "zatím bez souboru, doklad můžeš přidat i později"}<div class="hrow center mt"><button type="button" class="btn small" data-act="nf-camera">${ICON.camera}vyfotit</button><button type="button" class="btn sec small" data-act="nf-pick">${ICON.upload}soubor</button></div></div>`}</div>
       ${files.length ? h`<div class="hrow wrap pv-tools">
         ${files[0].type.startsWith("image/") ? `<button type="button" class="chip" data-act="nf-edit">oříznout a srovnat</button>` : ""}
         <button type="button" class="chip" data-act="nf-camera">${files.every((x) => x.type.startsWith("image/")) ? "+ vyfotit další stránku" : "+ vyfotit další"}</button>
@@ -426,6 +428,7 @@ async function viewNovy() {
       uhrada: form.uhrada, platil: form.uhrada === "pokladna" ? form.platil : null,
       pozn: form.pozn.trim(), kategorie: form.kategorie, akce: form.akce || null, files: fileRecs, vs: form.vs || null,
       ...(form.osobni ? { osobni: true, mimo: true } : {}),
+      ...(pre?.bez && !saveFiles.length ? { typ: "bez" } : {}),
       blobs: saveFiles,
     }).catch((err) => {
       warn.innerHTML = `<div class="msg err">uložení se nepovedlo: ${esc(err.message)}</div>`;
@@ -433,6 +436,7 @@ async function viewNovy() {
       return null;
     });
     if (!rec) return;
+    if (pre?.unresolve) await store.resolve(pre.unresolve, null).catch(() => {});
     showWarnings();
     if (form.katTouched) await store.learnCategory(rec.co, rec.kategorie);
     if (form.akceTouched && rec.akce) await store.learnAkce(rec.co, rec.akce);
@@ -791,8 +795,9 @@ async function viewPrijem(month) {
   picker.type = "file";
   picker.accept = "image/*,application/pdf";
   let expected = false;
-  picker.onchange = async () => {
-    file = picker.files[0] || null;
+  picker.onchange = () => useFile(picker.files[0] || null);
+  async function useFile(x) {
+    file = x;
     document.getElementById("pf-name").textContent = file ? file.name : "";
     if (!file) return;
     // vydaná faktura s QR platbou: doplní částku, VS a splatnost
@@ -803,7 +808,8 @@ async function viewPrijem(month) {
     if (qr.vs && !el("vs").value) el("vs").value = qr.vs;
     if (qr.dueDate) el("splatnost").value = qr.dueDate;
     document.getElementById("pf-name").textContent = `${file.name} · z QR: ${[qr.amount != null ? f.kc(qr.amount) : "", qr.vs ? "VS " + qr.vs : "", qr.dueDate ? "splatnost " + f.dateShort(qr.dueDate) : ""].filter(Boolean).join(", ")}`;
-  };
+  }
+  if (pre?.file) useFile(pre.file);
 
   async function pfAddAkce() {
     const name = await store.addAkce(document.getElementById("new-akce").value);
@@ -1179,9 +1185,18 @@ window.addEventListener("message", (e) => {
   if (m.type !== "file" || !(m.bytes instanceof ArrayBuffer)) return;
   const name = String(m.name || "faktura.pdf");
   const mime = m.mime && m.mime !== "application/octet-stream" ? m.mime : extensionOf(name) === "pdf" ? "application/pdf" : "";
-  state.pending = [new File([m.bytes], name, { type: mime })];
-  state.pendingFor = "doklad";
+  const file = new File([m.bytes], name, { type: mime });
   const sender = String(m.sender || "").replace(/\s*<.*>\s*$/, "").trim();
+  if (m.kind === "prijem") {
+    // vydaná faktura: formulář příjmu (přišlo s datem, nebo očekávám platbu)
+    state.prefill = { file, co: String(m.subject || "").slice(0, 80), fromGmail: true };
+    toast("vydaná faktura z Gmailu je tady");
+    const target = `#/prijem/${monthOf(f.today())}`;
+    if (location.hash === target && googleStarted() !== null) route(); else location.hash = target;
+    return;
+  }
+  state.pending = [file];
+  state.pendingFor = "doklad";
   state.prefill = { co: sender || String(m.subject || "").slice(0, 80), kdy: f.today(), fromGmail: true, back: "#/prehled" };
   toast("příloha z Gmailu je tady");
   if (location.hash === "#/novy" && googleStarted() !== null) route(); else location.hash = "#/novy";

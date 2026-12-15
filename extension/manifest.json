@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "gg doklady – Gmail",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Pošle přílohu e-mailu (fakturu, účtenku) z Gmailu do appky gg doklady. Nic neposílá nikam jinam.",
   "action": {
     "default_title": "poslat přílohu do gg doklady",

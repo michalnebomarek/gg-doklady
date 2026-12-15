@@ -21,12 +21,35 @@
     return (m ? m[1] : label || el.textContent || "příloha").trim();
   }
 
+  const decode = (s) => {
+    let n = String(s || "").trim();
+    for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(n); i++) { try { n = decodeURIComponent(n); } catch { break; } }
+    return n.replace(/\s+/g, " ");
+  };
+
+  /** Název přílohy, která je právě otevřená v náhledu Gmailu (když nějaká je). */
+  function openedName(names) {
+    if (!/projector=1/.test(location.href)) return null;
+    for (const el of document.querySelectorAll('[role="dialog"] *, [aria-modal="true"] *')) {
+      if (el.children.length) continue;
+      const t = decode(el.textContent);
+      const hit = names.find((n) => n.toLowerCase() === t.toLowerCase());
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   function list() {
     const seen = new Map();
+    const byName = new Set();
     const add = (name, mime, url) => {
       if (!url) return;
       const key = attId(url);
-      if (!seen.has(key)) seen.set(key, { name: name || "příloha", mime: mime || guessMime(name), url });
+      const nm = decode(name) || "příloha";
+      // stejná příloha bývá v Gmailu víckrát (karta, odkaz, náhled): stačí jednou
+      if (seen.has(key) || byName.has(nm.toLowerCase())) return;
+      byName.add(nm.toLowerCase());
+      seen.set(key, { name: nm, mime: mime || guessMime(nm), url });
     };
     // přílohy v otevřeném e-mailu: Gmail u nich má atribut download_url = "mime:název:adresa"
     for (const el of document.querySelectorAll("[download_url]")) {
@@ -40,7 +63,13 @@
     const senders = [...document.querySelectorAll("span.gD")];
     const last = senders[senders.length - 1];
     const sender = last ? (last.getAttribute("name") || last.textContent || "").trim() : "";
-    return { subject, sender, attachments: [...seen.values()] };
+    const attachments = [...seen.values()];
+    const opened = openedName(attachments.map((a) => a.name));
+    if (opened) {
+      attachments.forEach((a) => (a.opened = a.name === opened));
+      attachments.sort((a, b) => (b.opened ? 1 : 0) - (a.opened ? 1 : 0));
+    }
+    return { subject, sender, attachments };
   }
 
   function guessMime(name = "") {
