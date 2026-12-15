@@ -170,8 +170,19 @@ export function mostCommonAkce(dokladyInMonth) {
 }
 
 /** Možné duplicity: stejná částka a stejné datum. */
-export function findDuplicates(doklady, { kolik, kdy }, ignoreId = null) {
-  return doklady.filter((d) => d.id !== ignoreId && Number(d.kolik) === Number(kolik) && d.kdy === kdy);
+export function findDuplicates(doklady, { kolik, kdy, co = "", sizes = [] }, ignoreId = null) {
+  const days = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 86400000;
+  const who = norm(co);
+  const sz = new Set(sizes.filter((x) => Number(x) > 0).map(Number));
+  return doklady.filter((d) => {
+    if (d.id === ignoreId) return false;
+    // stejný soubor (stejná velikost v bajtech)
+    if (sz.size && (d.files || []).some((f) => sz.has(Number(f.size)))) return true;
+    if (Number(d.kolik) !== Number(kolik)) return false;
+    const when = d.kdy || d.splatnost;
+    // stejná částka a stejný den, nebo stejná částka od stejného dodavatele do 40 dní
+    return when === kdy || (who && norm(d.co) === who && when && kdy && days(when, kdy) <= 40);
+  });
 }
 
 /** Součty měsíce: karta, pokladna, celkem. */
@@ -331,4 +342,20 @@ export function accountBalance(start, doklady = [], prijmy = []) {
   }
   v = v - out + inc;
   return { kolik: Math.round(v * 100) / 100, start: Number(start.kolik), at: start.at, vydaje: Math.round(out * 100) / 100, prijmy: Math.round(inc * 100) / 100, pohyby: n };
+}
+
+/** Hledání v dokladech: všechna slova dotazu musí sedět (název, kategorie, aktivita, poznámka), číslo hledá i částku. */
+export function searchDoklady(list, query) {
+  const words = norm(query).split(" ").filter(Boolean);
+  const amount = parseAmount(query);
+  const isNum = /^[\d\s.,-]+$/.test(String(query).trim()) && amount != null;
+  return list.filter((d) => {
+    if (isNum) {
+      const k = Math.abs(Number(d.kolik) || 0);
+      if (Math.abs(k - Math.abs(amount)) < 0.005) return true;
+      if (String(Math.round(k)).includes(String(Math.round(Math.abs(amount))))) return true;
+    }
+    const hay = norm([d.co, d.kategorie, d.akce, d.pozn, d.platil].filter(Boolean).join(" "));
+    return words.length && words.every((w) => hay.includes(w));
+  }).sort((a, b) => (String(b.kdy || b.month) > String(a.kdy || a.month) ? 1 : -1));
 }

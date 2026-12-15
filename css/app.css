@@ -244,3 +244,5 @@ body.demo .top .mode { display: inline; }
 .due-sum { margin: calc(-1 * var(--sp-2)) 0 var(--sp-5); padding: var(--sp-2) 0; }
 .due-sum .hrow { justify-content: space-between; }
 .due-sum .small { margin-top: 2px; }
+.search { margin: 0 0 var(--sp-3); min-height: 40px; font-size: var(--fs-sm); }
+.alert.remind { color: var(--c-text); text-decoration: none; }

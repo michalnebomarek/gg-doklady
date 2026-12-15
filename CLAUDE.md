@@ -29,8 +29,10 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 - Google: deník appky je skrytý list `_appka` (jen se přidává, při startu se z něj složí stav). Listy appky: Kategorie, Akce, Příjmy, Zápůjčky, Pokladna, Přehled. Vzorce píšou oddělovač podle locale tabulky (cs = `;`).
 - `js/bank.js` – výpis z banky (GPC, XML camt.053 a Fio, MT940, CSV s automatickým rozpoznáním sloupců, i Moneta) a párování. `js/qr.js` – QR Platba (jsQR, PDF.js ve `vendor/`). `js/photo.js` – ořez a PDF z fotek.
 - `extension/` – rozšíření do Chromu pro Gmail: najde přílohy otevřeného e-mailu a předá vybranou appce (chrome.storage → content script v appce → postMessage). Samo nic neukládá na Disk ani do tabulky a nikam jinam nic neposílá.
-- Faktury k zaplacení: deník `faktura`, list „K zaplacení“ (viditelný), složka `K zaplacení`. Logika čísla `numberByDate` v `js/logic.js`.
-- Očekávané příjmy (vydané faktury): deník `ocekavany`, list „Očekávané příjmy“ (viditelný), složka `Očekávané příjmy`. Potvrdí se ručně nebo z výpisu (`matchExpected` v `js/bank.js`: částka + VS), pak se z nich stane příjem měsíce zaplacení a soubor se přesune do jeho složky Příjmy.
+- Faktury k zaplacení: deník `faktura`, list „K zaplacení“ (viditelný, appka ho umí složit znovu z deníku: `rebuildKZaplaceni`), složka `K zaplacení`. Logika čísla `numberByDate` v `js/logic.js`.
+- Pořadí listů: Zápůjčky jako třetí list, ostatní listy appky na konci (Michal 2026-12-15). „Akce“ se v appce i v hlavičkách jmenuje **Aktivita** (v kódu pole `akce`).
+- List Přehled (`rebuildPrehled`): shrnutí roku (provozní a osobní výdaje, příjmy, očekávané příjmy, čistý zůstatek = příjmy − provozní − osobní, provozní zisk = příjmy − provozní), pak měsíce od nejnovějšího (náklady po kategoriích s příklady a podílem, příjmy po aktivitách, očekávané příjmy). Žádné větší písmo, tlumené barvy jako Master sheet.
+- Očekávané příjmy (vydané faktury): deník `ocekavany`, žádný vlastní list (jsou v Přehledu), složka `Očekávané příjmy`. Potvrdí se ručně nebo z výpisu (`matchExpected` v `js/bank.js`: částka + VS), pak se z nich stane příjem měsíce zaplacení a soubor se přesune do jeho složky Příjmy.
 - `sw.js` – offline cache jen souborů appky. Při vydání zvedni verzi v `sw.js` i `js/version.js`.
 - `docs/` – původní zadání (ZADANI.md, DESIGN.md, ui-reference.html) a plán (PLAN.md).
 

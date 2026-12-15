@@ -1,7 +1,7 @@
 // gg doklady – hlavní soubor appky (obrazovky a navigace).
 import * as f from "./format.js";
 import {
-  duplicateNumbers, extensionOf, fileName, findDuplicates, incomeFileName, monthOf,
+  duplicateNumbers, extensionOf, fileName, findDuplicates, searchDoklady, incomeFileName, monthOf,
   daysUntil, dueText, monthTotals, mostCommonAkce, numberGaps, unpaidFileName, parseAmount, settlement, settlementTotals, suggest,
 } from "./logic.js";
 import { FALLBACK_CATEGORY } from "./defaults.js";
@@ -42,6 +42,9 @@ async function viewDoklady(month) {
   $view.innerHTML = h`
     <main>
       ${monthSwitch(month, "doklady")}
+      <input id="q" type="search" class="search" placeholder="hledat ve všech dokladech (název, částka, aktivita…)" aria-label="hledat v dokladech" autocomplete="off" value="${esc(state.q || "")}">
+      <div id="q-res" hidden></div>
+      <div id="month-body">
       <div class="summary">
         <div class="total num">${f.kc(t.celkem)} <small>· ${f.plural(list.length, "doklad", "doklady", "dokladů")}</small></div>
         <div class="split">
@@ -87,6 +90,7 @@ async function viewDoklady(month) {
       ${list.length ? h`<details class="card mt"><summary>podle kategorií</summary>
         <table class="kvlist">${[...byCat].sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${f.kc(v)}</td></tr>`).join("")}</table>
       </details>` : ""}
+      </div>
     </main>
     <div class="cta">
       <button class="btn" data-act="camera">${ICON.camera}vyfotit doklad</button>
@@ -119,6 +123,38 @@ async function viewDoklady(month) {
     const b = e.target.closest("[data-filter]");
     if (b) { state.filter = b.dataset.filter; viewDoklady(month); }
   };
+  let timer = null;
+  $view.oninput = (e) => {
+    if (e.target.id !== "q") return;
+    clearTimeout(timer);
+    timer = setTimeout(() => showSearch(e.target.value), 200);
+  };
+  if (state.q) showSearch(state.q);
+}
+
+/** Hledání ve všech dokladech (appka i řádky z tabulky): název, částka, kategorie, aktivita, poznámka. */
+let searchCache = null;
+async function showSearch(q) {
+  state.q = q;
+  const res = document.getElementById("q-res"), body = document.getElementById("month-body");
+  if (!res) return;
+  const query = q.trim();
+  if (query.length < 2) { res.hidden = true; body.hidden = false; return; }
+  if (!searchCache || Date.now() - searchCache.at > 60_000) {
+    res.hidden = false; body.hidden = true;
+    res.innerHTML = `<p class="muted">hledám…</p>`;
+    searchCache = { at: Date.now(), list: await store.allMonthDoklady() };
+  }
+  if (state.q !== q) return;
+  const hits = searchDoklady(searchCache.list, query).slice(0, 60);
+  res.hidden = false; body.hidden = true;
+  res.innerHTML = hits.length ? h`<p class="muted small">${f.plural(hits.length, "výsledek", "výsledky", "výsledků")}${hits.length === 60 ? " (prvních 60)" : ""}</p>
+    <div class="list">${hits.map((d) => h`<a class="row" href="#/doklad/${esc(d.id)}">
+      <span class="no">${d.num ?? "–"}</span>
+      <div class="t"><div class="name">${esc(d.co)}</div>
+        <div class="meta">${f.monthLabel(d.month)} · ${f.dateShort(d.kdy)}${d.akce ? " · " + esc(d.akce) : ""}${d.kategorie ? " · " + esc(d.kategorie) : ""}</div></div>
+      <div class="r">${f.kc(d.kolik)}</div></a>`).join("")}</div>`
+    : `<div class="empty">nic jsem nenašel.</div>`;
 }
 
 async function viewNovy() {
@@ -249,6 +285,16 @@ async function viewNovy() {
       warn.scrollIntoView({ block: "center" });
       return;
     }
+    if (!form.confirmDup) {
+      const cand = { kolik, kdy: form.splatnost, co: form.co, sizes: files.map((x) => x.size) };
+      const dups = [...findDuplicates(await store.faktury(), cand), ...findDuplicates(await store.allDoklady(), { ...cand, kdy: null })];
+      if (dups.length) {
+        warn.innerHTML = `<div class="msg warn">${dupText(dups)}<br>když je to v pořádku, klepni na uložit ještě jednou.</div>`;
+        warn.scrollIntoView({ block: "center" });
+        form.confirmDup = true;
+        return;
+      }
+    }
     let saveFiles = files;
     if (mergeable() && form.merge) {
       document.querySelector("[data-act=save]").textContent = "spojuju fotky…";
@@ -341,8 +387,8 @@ async function viewNovy() {
           <div class="field"><label for="kategorie">kategorie${form.katTouched ? "" : suggestionLabel(form.katReason)}</label>
             <select id="kategorie" name="kategorie">${cats.map((c) => `<option ${c.name === form.kategorie ? "selected" : ""}>${esc(c.name)}</option>`).join("")}<option value="${NEW}">+ nová kategorie…</option></select>
             ${form.addingKat ? newItemRow("kat", "název nové kategorie") : ""}</div>
-          <div class="field"><label for="akce">akce${form.akceTouched ? "" : suggestionLabel(form.akceReason)}</label>
-            <select id="akce" name="akce"><option value="">bez akce</option>${akce.map((a) => `<option ${a.name === form.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová akce…</option></select>
+          <div class="field"><label for="akce">aktivita${form.akceTouched ? "" : suggestionLabel(form.akceReason)}</label>
+            <select id="akce" name="akce"><option value="">bez aktivity</option>${akce.map((a) => `<option ${a.name === form.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová aktivita…</option></select>
             ${form.addingAkce ? newItemRow("akce", "např. Giro d’Italia 2027") : ""}</div>
           <div class="field"><label for="pozn">poznámka</label><input id="pozn" name="pozn" value="${esc(form.pozn)}" placeholder="nepovinné" autocomplete="off"></div>
           ${mergeable() ? h`<div class="field"><span class="lbl">víc fotek</span><div class="choice">
@@ -367,7 +413,7 @@ async function viewNovy() {
     el("akce").value = form.akce || "";
     el("num").value = form.num;
     el("kategorie").previousElementSibling.innerHTML = "kategorie" + (form.katTouched ? "" : suggestionLabel(form.katReason));
-    el("akce").previousElementSibling.innerHTML = "akce" + (form.akceTouched ? "" : suggestionLabel(form.akceReason));
+    el("akce").previousElementSibling.innerHTML = "aktivita" + (form.akceTouched ? "" : suggestionLabel(form.akceReason));
   }
 
   function readForm() {
@@ -400,10 +446,10 @@ async function viewNovy() {
     const month = monthOf(form.kdy);
     const inMonth = await store.doklady(month);
     if (!form.confirmDup) {
-      const dups = findDuplicates(await store.allDoklady(), { kolik, kdy: form.kdy });
-      const numTaken = false; // číslo přiděluje appka podle data, ostatní se posunou
-      if (dups.length || numTaken) {
-        warn.innerHTML = `<div class="msg warn">${dups.length ? `pozor, stejná částka a den už je u dokladu ${dups.map((d) => `č. ${d.num} (${esc(d.co)})`).join(", ")}.<br>` : ""}${numTaken ? `číslo ${form.num} už v ${f.monthLabel(month)} je.<br>` : ""}když je to v pořádku, klepni na uložit ještě jednou.</div>`;
+      const cand = { kolik, kdy: form.kdy, co: form.co, sizes: files.map((x) => x.size) };
+      const dups = [...findDuplicates(await store.allDoklady(), cand), ...findDuplicates((await store.faktury()).filter((x) => x.id !== pre?.faktura), cand)];
+      if (dups.length) {
+        warn.innerHTML = `<div class="msg warn">${dupText(dups)}<br>když je to v pořádku, klepni na uložit ještě jednou.</div>`;
         warn.scrollIntoView({ block: "center" });
         form.confirmDup = true;
         return;
@@ -463,7 +509,7 @@ async function viewNovy() {
       if (!name) return input.focus();
       akce = await store.akce();
       form.akce = name; form.akceTouched = true; form.addingAkce = false;
-      toast(`akce „${name}“ přidaná`);
+      toast(`aktivita „${name}“ přidaná`);
     }
     render();
   }
@@ -571,7 +617,7 @@ async function viewDoklad(id) {
         <div><span>kdy</span><b>${f.date(d.kdy)}</b></div>
         <div><span>úhrada</span><b>${uhradaText(d)}</b></div>
         <div><span>kategorie</span><b>${esc(d.kategorie || "")}</b></div>
-        <div><span>akce</span><b>${esc(d.akce || "bez akce")}</b></div>
+        <div><span>aktivita</span><b>${esc(d.akce || "bez aktivity")}</b></div>
         ${d.pozn ? `<div><span>poznámka</span><b>${esc(d.pozn)}</b></div>` : ""}
       </div>
       <h2 class="section-h">soubory · ${f.monthLabel(d.month)} / ${folder.toLowerCase()}</h2>
@@ -633,7 +679,7 @@ async function viewFaktura(id) {
         <div><span>splatnost</span><b>${f.date(x.splatnost)}</b></div>
         ${x.vs ? `<div><span>variabilní symbol</span><b>${esc(x.vs)}</b></div>` : ""}
         <div><span>kategorie</span><b>${esc(x.kategorie || "")}</b></div>
-        <div><span>akce</span><b>${esc(x.akce || "bez akce")}</b></div>
+        <div><span>aktivita</span><b>${esc(x.akce || "bez aktivity")}</b></div>
         ${x.osobni ? `<div><span>patří</span><b>osobní / mimo firmu</b></div>` : ""}
         ${x.pozn ? `<div><span>poznámka</span><b>${esc(x.pozn)}</b></div>` : ""}
         ${x.prijato ? `<div><span>uloženo</span><b>${f.date(x.prijato)}</b></div>` : ""}
@@ -733,7 +779,7 @@ async function viewUpravit(id) {
           </div></div>
         ${form.uhrada === "pokladna" ? `<div class="field"><span class="lbl">kdo platil ze svého</span><div class="choice">${people.map((p) => `<button type="button" class="${form.platil === p ? "on" : ""}" data-platil="${esc(p)}">${esc(p)}</button>`).join("")}</div></div>` : ""}
         <div class="field"><label for="kategorie">kategorie</label><select id="kategorie">${catList.map((c) => `<option ${c.name === v.kategorie ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
-        <div class="field"><label for="akce">akce</label><select id="akce"><option value="">bez akce</option>${akceList.map((a) => `<option ${a.name === v.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
+        <div class="field"><label for="akce">aktivita</label><select id="akce"><option value="">bez aktivity</option>${akceList.map((a) => `<option ${a.name === v.akce ? "selected" : ""}>${esc(a.name)}</option>`).join("")}</select></div>
         <div class="field"><label for="pozn">poznámka</label><input id="pozn" value="${esc(v.pozn)}" autocomplete="off"></div>
         <p class="muted small">změna se zapíše i do řádku v tabulce. číslo dokladu a soubory zůstávají${d.uhrada !== form.uhrada ? ", soubory se přesunou do složky " + (form.uhrada === "pokladna" ? "Pokladna" : "Karta") : ""}.</p>
         <div id="warn"></div>
@@ -858,7 +904,7 @@ async function viewPrijem(month) {
           <div class="field" id="f-spl" hidden><label for="splatnost">splatnost</label><input id="splatnost" type="date" value="${plusDays(f.today(), 14)}"></div>
         </div>
         <div class="field" id="f-vs" hidden><label for="vs">variabilní symbol (pomůže spárovat platbu)</label><input id="vs" inputmode="numeric" autocomplete="off"></div>
-        <div class="field"><label for="akce">akce</label><select id="akce"><option value="">bez akce</option>${akce.map((a) => `<option>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová akce…</option></select>
+        <div class="field"><label for="akce">aktivita</label><select id="akce"><option value="">bez aktivity</option>${akce.map((a) => `<option>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová aktivita…</option></select>
           <div id="pf-new" hidden>${newItemRow("akce", "např. Giro d’Italia 2027")}</div></div>
         <div class="field"><label for="pozn">poznámka</label><input id="pozn" autocomplete="off"></div>
         <div class="field"><span class="lbl">vydaná faktura nebo potvrzení (nepovinné)</span>
@@ -895,7 +941,7 @@ async function viewPrijem(month) {
     if (![...sel.options].some((o) => o.value === name)) sel.add(new Option(name, name), sel.options[sel.options.length - 1]);
     sel.value = name;
     document.getElementById("pf-new").hidden = true;
-    toast(`akce „${name}“ je připravená`);
+    toast(`aktivita „${name}“ přidaná`);
   }
   $view.onchange = (e) => {
     if (e.target.id === "akce" && e.target.value === NEW) { document.getElementById("pf-new").hidden = false; focusNew("akce"); }
@@ -954,6 +1000,8 @@ async function viewPrijem(month) {
 async function viewPrehled() {
   $view.innerHTML = `<main><h1 class="title">přehled</h1><p class="muted">načítám měsíce z tabulky…</p></main>`;
   const [all, mi, prijmyAll, faktury, ocekavane, bal] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.faktury(), store.ocekavane(), store.balance ? store.balance() : null]);
+  const reminder = await monthEndReminder();
+  const outlook = bal ? { po: bal.kolik - faktury.reduce((a, x) => a + Number(x.kolik || 0), 0) + ocekavane.reduce((a, x) => a + Number(x.kolik || 0), 0), fa: faktury.length, oc: ocekavane.length } : null;
   const by = new Map();
   for (const d of all) {
     const m = d.month || monthOf(d.kdy);
@@ -972,9 +1020,10 @@ async function viewPrehled() {
   const prijmyTotal = masterIncomeTotal(mi) + prijmyAll.reduce((a, p) => a + Number(p.kolik), 0);
   $view.innerHTML = h`<main>
     <h1 class="title">přehled</h1>
+    ${reminder}
     ${fakturyHtml(faktury, bal)}
     ${ocekavaneHtml(ocekavane)}
-    ${balanceHtml(bal)}
+    ${balanceHtml(bal, outlook)}
     <h2 class="block-h">náklady</h2>
     ${[...years].map(([y, t]) => `<div class="summary"><div class="total num">${f.kc(t.firm)} <small>· firemní ${y}</small></div>
       <div class="split"><span>osobní <b class="num">${f.kc(t.os)}</b></span><span>dohromady <b class="num">${f.kc(t.firm + t.os)}</b></span></div></div>`).join("")}
@@ -1009,8 +1058,28 @@ async function viewPrehled() {
   };
 }
 
+/**
+ * Připomínka od 1. dne měsíce: nahrát výpis za minulý měsíc a připravit ho pro účetní.
+ * Svítí, dokud minulý měsíc nemá uložený výpis a uzávěrku (první připomínka 1. 1. 2027).
+ */
+async function monthEndReminder() {
+  const [y, m] = f.today().split("-").map(Number);
+  const prev = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+  if (prev < "2026-12") return "";
+  const [st, uz] = await Promise.all([store.statement(prev).catch(() => null), store.uzaverka(prev).catch(() => null)]);
+  if (st && uz) return "";
+  const todo = [!st ? "nahraj výpis z banky" : "", !uz ? "označ měsíc jako připravený pro účetní" : ""].filter(Boolean).join(" a ");
+  return h`<a class="alert remind" href="#/kontrola/${prev}"><span class="dot pend"></span><span>${f.monthLabel(prev)} skončil: ${todo}.</span></a>`;
+}
+
+/** Upozornění na možný duplikát: doklady (č. N) i faktury k zaplacení. */
+function dupText(list) {
+  const items = list.slice(0, 3).map((d) => (d.num != null && d.month ? `č. ${d.num} z ${f.monthLabel(d.month)}` : "faktura k zaplacení") + ` (${esc(d.co)}, ${f.kc(d.kolik)})`);
+  return `pozor, tohle už možná v appce je: ${items.join(", ")}.`;
+}
+
 /** Stav účtu nad náklady: ručně zadaný stav + nové firemní doklady a příjmy. */
-function balanceHtml(bal) {
+function balanceHtml(bal, outlook = null) {
   if (!store.balance) return "";
   const form = h`<div class="hrow mt bal-form" id="bal-form" ${bal ? "hidden" : ""}>
       <input id="bal-input" inputmode="decimal" autocomplete="off" placeholder="stav podle banky, Kč" aria-label="stav účtu podle banky">
@@ -1023,6 +1092,7 @@ function balanceHtml(bal) {
   return h`<h2 class="block-h">stav účtu</h2>
     <div class="summary"><div class="total num">${f.kc(bal.kolik)}</div>
       <div class="split"><span>od ${sinceText} <b class="num">${f.kc(bal.start)}</b></span>${bal.vydaje ? `<span>platby <b class="num">−${f.kc(bal.vydaje)}</b></span>` : ""}${bal.prijmy ? `<span>příjmy <b class="num">+${f.kc(bal.prijmy)}</b></span>` : ""}</div>
+      ${outlook && (outlook.fa || outlook.oc) ? `<div class="split"><span>výhled po ${[outlook.fa ? "zaplacení faktur" : "", outlook.oc ? "příchodu očekávaných příjmů" : ""].filter(Boolean).join(" a ")} <b class="num">${f.kc(Math.round(outlook.po * 100) / 100)}</b></span></div>` : ""}
       <button type="button" class="back plain link muted bal-edit" data-act="bal-edit">opravit podle banky</button>
       ${form}
     </div>`;
@@ -1065,7 +1135,7 @@ async function viewOcekavany(id) {
       <div class="facts">
         <div><span>splatnost</span><b>${f.date(x.splatnost)}</b></div>
         ${x.vs ? `<div><span>variabilní symbol</span><b>${esc(x.vs)}</b></div>` : ""}
-        <div><span>akce</span><b>${esc(x.akce || "bez akce")}</b></div>
+        <div><span>aktivita</span><b>${esc(x.akce || "bez aktivity")}</b></div>
         ${x.pozn ? `<div><span>poznámka</span><b>${esc(x.pozn)}</b></div>` : ""}
         ${x.vystaveno ? `<div><span>uloženo</span><b>${f.date(x.vystaveno)}</b></div>` : ""}
       </div>
@@ -1209,9 +1279,9 @@ async function viewNastaveni() {
         <button class="btn sec small mt" data-act="people">uložit jména</button>
       </section>
       <section class="card">
-        <h2>akce</h2>
+        <h2>aktivity</h2>
         <p class="hrow wrap">${akce.map((a) => `<span class="pill">${esc(a.name)}</span>`).join("")}</p>
-        <div class="hrow"><input id="newakce" placeholder="nová akce, např. Vuelta" aria-label="nová akce"><button class="btn sec small" data-act="akce">přidat</button></div>
+        <div class="hrow"><input id="newakce" placeholder="nová aktivita, např. Vuelta" aria-label="nová aktivita"><button class="btn sec small" data-act="akce">přidat</button></div>
       </section>
       <section class="card">
         <h2>kategorie a klíčová slova</h2>

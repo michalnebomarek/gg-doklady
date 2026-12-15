@@ -169,3 +169,23 @@ test("příjem od prosince 2026: RR-MM-DD_PNN", () => {
   assert.equal(L.incomeFileName("2026-12", 1, "pdf", "2026-12-12"), "26-12-12_P01.pdf");
   assert.equal(L.incomeFileName("2026-11", 3, "pdf", "2026-11-12"), "2026-11_P03.pdf");
 });
+
+test("duplicity: stejný dodavatel a částka do 40 dní, stejný soubor", () => {
+  const d = [{ id: "a", co: "Shoptet s.r.o.", kolik: 5750, kdy: "2026-11-01", files: [{ size: 12345 }] }];
+  assert.equal(L.findDuplicates(d, { kolik: 5750, kdy: "2026-11-20", co: "shoptet s.r.o" }).length, 1);
+  assert.equal(L.findDuplicates(d, { kolik: 5750, kdy: "2027-01-20", co: "Shoptet s.r.o." }).length, 0);
+  assert.equal(L.findDuplicates(d, { kolik: 1, kdy: "2027-01-20", co: "x", sizes: [12345] }).length, 1);
+  assert.equal(L.findDuplicates(d, { kolik: 5750, kdy: "2026-11-20", co: "Alza" }).length, 0);
+});
+
+test("hledání v dokladech", () => {
+  const d = [
+    { id: "a", co: "Benzín Shell", kolik: 1250.5, kdy: "2026-12-03", akce: "Tour de France" },
+    { id: "b", co: "Hosting", kolik: 300, kdy: "2026-12-05", kategorie: "software" },
+  ];
+  assert.deepEqual(L.searchDoklady(d, "benzin").map((x) => x.id), ["a"]);
+  assert.deepEqual(L.searchDoklady(d, "tour").map((x) => x.id), ["a"]);
+  assert.deepEqual(L.searchDoklady(d, "1250,50").map((x) => x.id), ["a"]);
+  assert.deepEqual(L.searchDoklady(d, "300").map((x) => x.id), ["b"]);
+  assert.deepEqual(L.searchDoklady(d, "software hosting").map((x) => x.id), ["b"]);
+});

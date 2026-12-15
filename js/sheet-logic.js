@@ -12,7 +12,7 @@ const HEADS = {
   kdy: ["kdy", "datum"],
   pozn: ["poznámka", "pozn", "pozn.", "poznamka"],
   kategorie: ["kategorie", "kat", "kat.", "označení"],
-  akce: ["akce", "projekt"],
+  akce: ["aktivita", "akce", "projekt"],
 };
 export const STD_COLS = { num: 0, co: 1, kolik: 2, eur: 3, kdo: 4, kdy: 5, kategorie: 6, pozn: 7, akce: 8 };
 
