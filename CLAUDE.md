@@ -25,9 +25,10 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 - `js/store.js` – `DemoStore` (localStorage, vymyšlená data). `js/store-google.js` – `GoogleStore` se stejným rozhraním.
 - `js/google.js` – přihlášení (GIS token, scope jen `drive.file`), Picker, Drive a Sheets API. `js/sheet-logic.js` – měsíční list (testy).
 - Google: deník appky je skrytý list `_appka` (jen se přidává, při startu se z něj složí stav). Listy appky: Kategorie, Akce, Příjmy, Zápůjčky, Pokladna, Přehled. Vzorce píšou oddělovač podle locale tabulky (cs = `;`).
-- `js/bank.js` – výpis z banky (GPC, XML camt.053 a Fio, CSV s automatickým rozpoznáním sloupců) a párování. `js/qr.js` – QR Platba (jsQR, PDF.js ve `vendor/`). `js/photo.js` – ořez a PDF z fotek.
+- `js/bank.js` – výpis z banky (GPC, XML camt.053 a Fio, MT940, CSV s automatickým rozpoznáním sloupců, i Moneta) a párování. `js/qr.js` – QR Platba (jsQR, PDF.js ve `vendor/`). `js/photo.js` – ořez a PDF z fotek.
 - `extension/` – rozšíření do Chromu pro Gmail: najde přílohy otevřeného e-mailu a předá vybranou appce (chrome.storage → content script v appce → postMessage). Samo nic neukládá na Disk ani do tabulky a nikam jinam nic neposílá.
 - Faktury k zaplacení: deník `faktura`, list „K zaplacení“ (viditelný), složka `K zaplacení`. Logika čísla `numberByDate` v `js/logic.js`.
+- Očekávané příjmy (vydané faktury): deník `ocekavany`, list „Očekávané příjmy“ (viditelný), složka `Očekávané příjmy`. Potvrdí se ručně nebo z výpisu (`matchExpected` v `js/bank.js`: částka + VS), pak se z nich stane příjem měsíce zaplacení a soubor se přesune do jeho složky Příjmy.
 - `sw.js` – offline cache jen souborů appky. Při vydání zvedni verzi v `sw.js` i `js/version.js`.
 - `docs/` – původní zadání (ZADANI.md, DESIGN.md, ui-reference.html) a plán (PLAN.md).
 

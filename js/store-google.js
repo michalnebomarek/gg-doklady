@@ -11,7 +11,7 @@
 import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
-import { learn, monthOf, nextNumber, numberByDate } from "./logic.js";
+import { incomeFileName, learn, monthOf, nextNumber, numberByDate } from "./logic.js";
 import { cellDate, findLayout, fstr, nextFromRows, parseMasterIncome, parseMasterMonths, personMatch, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
 
 const LOG = "_appka";
@@ -44,8 +44,9 @@ const APP_SHEETS = {
   "Zápůjčky": [["typ", "kdo", "kolik", "kdy", "poznámka", "smlouva"]],
   Pokladna: [["měsíc", "č.", "co", "kolik", "kdo platil", "kdy", "", "kdo", "firma dluží"]],
   "K zaplacení": [["splatnost", "co", "kolik", "EUR", "kategorie", "akce", "poznámka", "soubor", "zaplaceno", "doklad", "id"]],
+  "Očekávané příjmy": [["splatnost", "co", "kolik", "VS", "akce", "poznámka", "soubor", "přišlo", "příjem", "id"]],
 };
-const VISIBLE = ["Přehled", "Zápůjčky", "K zaplacení"];
+const VISIBLE = ["Přehled", "Zápůjčky", "K zaplacení", "Očekávané příjmy"];
 
 export class GoogleStore {
   constructor() {
@@ -72,6 +73,7 @@ export class GoogleStore {
     try { await this.rebuildPrehled(); } catch (e) { this.warnings.push(`přehled se nepodařilo obnovit: ${e.message}`); }
     try { await this.styleZapujcky(); } catch (e) { this.warnings.push(`list Zápůjčky se nepodařilo upravit: ${e.message}`); }
     try { await this.styleKZaplaceni(); } catch (e) { this.warnings.push(`list K zaplacení se nepodařilo upravit: ${e.message}`); }
+    try { await this.styleOcekavane(); } catch (e) { this.warnings.push(`list Očekávané příjmy se nepodařilo upravit: ${e.message}`); }
     try { await this.migrateCategoryToG(); } catch (e) { this.warnings.push(`přesun kategorií do sloupce G se nepovedl: ${e.message}`); }
     return this;
   }
@@ -110,7 +112,7 @@ export class GoogleStore {
 
   async loadLog() {
     const rows = await G.getValues(this.sid, G.rng(LOG, "A2:D"));
-    const db = { doklady: [], prijmy: [], zapujcky: [], people: ["Michal", "Martin", "Václav"], learnedCat: {}, learnedAkce: {}, folders: {}, vypisy: {}, vyreseno: {}, proplaceno: [], uzaverky: {}, neresit: {}, zapImport: {}, faktury: [] };
+    const db = { doklady: [], prijmy: [], zapujcky: [], people: ["Michal", "Martin", "Václav"], learnedCat: {}, learnedAkce: {}, folders: {}, vypisy: {}, vyreseno: {}, proplaceno: [], uzaverky: {}, neresit: {}, zapImport: {}, faktury: [], ocekavane: [] };
     const parts = new Map();
     for (const [, kind, id, json] of rows) {
       let data;
@@ -135,6 +137,8 @@ export class GoogleStore {
       case "prijem": upsert(db.prijmy, { ...data, id }); break;
       case "faktura": upsert(db.faktury, { ...data, id }); break;
       case "fakturaSmazana": db.faktury = db.faktury.filter((x) => x.id !== id); break;
+      case "ocekavany": upsert(db.ocekavane, { ...data, id }); break;
+      case "ocekavanySmazan": db.ocekavane = db.ocekavane.filter((x) => x.id !== id); break;
       case "zapujcka": upsert(db.zapujcky, { ...data, id }); break;
       case "slozky": db.folders[id] = data; break;
       case "vypis": db.vypisy[id] = data; break;
@@ -879,12 +883,7 @@ export class GoogleStore {
     const num = this.db.prijmy.filter((x) => x.month === month).length + 1;
     const files = [];
     if (blobs.length) {
-      const folders = await this.ensureMonthFolders(month);
-      let prijmyId = folders.prijmy;
-      if (!prijmyId) {
-        prijmyId = (await G.ensureFolder("Příjmy", folders.month || this.cfg.rootFolderId)).id;
-        await this.log("slozky", month, { ...folders, prijmy: prijmyId });
-      }
+      const prijmyId = await this.prijmyFolder(month);
       for (let i = 0; i < blobs.length; i++) {
         const up = await G.uploadFile(blobs[i], rec.files[i].name, prijmyId);
         files.push({ ...rec.files[i], name: up.name, id: up.id, url: up.webViewLink });
@@ -895,6 +894,117 @@ export class GoogleStore {
     await G.appendValues(this.sid, G.rng(this.N("Příjmy"), "A:G"), [[monthLabel(month), rec.co, rec.kolik, rec.kdy, rec.akce || "", rec.pozn || "", files[0] ? this.link(files[0].url, files[0].name) : ""]]);
     await this.log("prijem", id, full);
     return full;
+  }
+
+  async prijmyFolder(month) {
+    const folders = await this.ensureMonthFolders(month);
+    if (folders.prijmy) return folders.prijmy;
+    const id = (await G.ensureFolder("Příjmy", folders.month || this.cfg.rootFolderId)).id;
+    await this.log("slozky", month, { ...folders, prijmy: id });
+    return id;
+  }
+
+  // ---------- očekávané příjmy (vydané faktury) ----------
+  // Soubor do <Účetnictví>/Očekávané příjmy, řádek do listu „Očekávané příjmy“. Po zaplacení
+  // (z výpisu nebo ručně) se z něj stane příjem v měsíci zaplacení a soubor se přesune do jeho složky Příjmy.
+
+  async ocekavane() {
+    return this.db.ocekavane.filter((x) => !x.prislo).sort((a, b) => (a.splatnost < b.splatnost ? -1 : 1));
+  }
+
+  async ocekavany(id) {
+    return this.db.ocekavane.find((x) => x.id === id) || null;
+  }
+
+  async ocekavanyRow(id) {
+    const ids = await G.getValues(this.sid, G.rng(this.N("Očekávané příjmy"), "J1:J"));
+    const i = ids.findIndex((r) => String(r?.[0] ?? "") === id);
+    return i >= 0 ? i + 1 : null;
+  }
+
+  async addOcekavany(x) {
+    const { blobs = [], ...rec } = x;
+    const files = [];
+    if (blobs.length) {
+      let folderId = this.db.folders["ocekavane"]?.id;
+      if (!folderId) {
+        folderId = (await G.ensureFolder("Očekávané příjmy", this.cfg.rootFolderId)).id;
+        await this.log("slozky", "ocekavane", { id: folderId });
+      }
+      for (let i = 0; i < blobs.length; i++) {
+        const up = await G.uploadFile(blobs[i], rec.files[i].name, folderId);
+        files.push({ ...rec.files[i], name: up.name, id: up.id, url: up.webViewLink, folder: folderId });
+      }
+    }
+    const id = `o-${Date.now()}`;
+    const full = { ...rec, files, id };
+    await G.appendValues(this.sid, G.rng(this.N("Očekávané příjmy"), "A:J"), [[
+      rec.splatnost, rec.co, rec.kolik, rec.vs || "", rec.akce || "", rec.pozn || "",
+      files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", "", "", id,
+    ]]);
+    await this.log("ocekavany", id, full);
+    return full;
+  }
+
+  /** Očekávaný příjem přišel: zapíše se jako příjem měsíce zaplacení, soubor se přesune a přejmenuje. */
+  async confirmOcekavany(id, pay) {
+    const x = this.db.ocekavane.find((o) => o.id === id);
+    if (!x) throw new Error("očekávaný příjem nenalezen");
+    if (x.prislo) throw new Error("tenhle příjem už je potvrzený");
+    const month = monthOf(pay.kdy);
+    const num = this.db.prijmy.filter((p) => p.month === month).length + 1;
+    const files = [];
+    if ((x.files || []).length) {
+      const folderId = await this.prijmyFolder(month);
+      for (const [i, f] of x.files.entries()) {
+        const ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() || "pdf";
+        const name = incomeFileName(month, num, ext).replace(`.${ext}`, `${i ? `_soubor ${i + 1}` : ""}.${ext}`);
+        try { const r = await G.moveFile(f.id, name, folderId, f.folder); files.push({ ...f, name: r.name, url: r.webViewLink || f.url, folder: folderId }); }
+        catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přesunout: ${e.message}. zůstal ve složce Očekávané příjmy.`); files.push(f); }
+      }
+    }
+    const pid = `gp-${Date.now()}`;
+    const kolik = pay.kolik ?? x.kolik;
+    const rec = { co: x.co, kolik, kdy: pay.kdy, akce: x.akce || null, pozn: x.pozn || "", vs: x.vs || null, files, month, num, id: pid, ocekavany: id, ...(pay.txId ? { txId: pay.txId } : {}) };
+    await G.appendValues(this.sid, G.rng(this.N("Příjmy"), "A:G"), [[monthLabel(month), rec.co, kolik, rec.kdy, rec.akce || "", rec.pozn || "", files[0] ? this.link(files[0].url, files[0].name) : ""]]);
+    await this.log("prijem", pid, rec);
+    await this.log("ocekavany", id, { prislo: pay.kdy, prijem: pid });
+    try {
+      const r = await this.ocekavanyRow(id);
+      if (r) await G.updateValues(this.sid, G.rng(this.N("Očekávané příjmy"), `G${r}:I${r}`), [[
+        files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", pay.kdy, `${monthLabel(month)} č. P${num}`,
+      ]]);
+    } catch (e) { this.warnings.push(`v listu Očekávané příjmy se nepodařilo označit platbu: ${e.message}`); }
+    try { await this.rebuildPrehled(); } catch { /* nevadí */ }
+    return rec;
+  }
+
+  async deleteOcekavany(id) {
+    const x = this.db.ocekavane.find((o) => o.id === id);
+    if (!x) throw new Error("očekávaný příjem nenalezen");
+    if (x.prislo) throw new Error("tenhle příjem už je potvrzený");
+    for (const f of x.files || []) if (f.id) { try { await G.trashFile(f.id); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo dát do koše: ${e.message}`); } }
+    const r = await this.ocekavanyRow(id);
+    if (r) await G.updateValues(this.sid, G.rng(this.N("Očekávané příjmy"), `H${r}`), [["smazáno"]]);
+    await this.log("ocekavanySmazan", id, {});
+  }
+
+  async styleOcekavane() {
+    const p = this.sheets.get(this.N("Očekávané příjmy"));
+    if (!p) return;
+    const R = (r0, r1, c0, c1) => ({ sheetId: p.sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
+    const ink = { red: 0.13, green: 0.13, blue: 0.13 };
+    await G.batchUpdate(this.sid, [
+      { repeatCell: { range: R(0, 1, 0, 9), cell: { userEnteredFormat: { backgroundColor: YELLOW3, textFormat: { bold: true, foregroundColor: ink } } }, fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat" } },
+      { repeatCell: { range: R(1, 2000, 0, 1), cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(1, 2000, 2, 3), cell: { userEnteredFormat: { numberFormat: KC } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(1, 2000, 6, 7), cell: { userEnteredFormat: { textFormat: LINK_TEXT } }, fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } },
+      { repeatCell: { range: R(1, 2000, 7, 8), cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(0, 2000, 9, 10), cell: { userEnteredFormat: { textFormat: { foregroundColor: { red: 0.6, green: 0.6, blue: 0.6 }, fontSize: 8 } } }, fields: "userEnteredFormat.textFormat" } },
+      { updateSheetProperties: { properties: { sheetId: p.sheetId, gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } },
+      { updateDimensionProperties: { range: { sheetId: p.sheetId, dimension: "COLUMNS", startIndex: 1, endIndex: 2 }, properties: { pixelSize: 240 }, fields: "pixelSize" } },
+      { updateDimensionProperties: { range: { sheetId: p.sheetId, dimension: "COLUMNS", startIndex: 6, endIndex: 7 }, properties: { pixelSize: 220 }, fields: "pixelSize" } },
+    ]);
   }
 
   /** Přidá řádky do listu Zápůjčky (A:F) pod poslední vyplněný řádek ve sloupci A. Vpravo je souhrn. */

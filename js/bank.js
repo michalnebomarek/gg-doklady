@@ -290,15 +290,17 @@ export function splitCsv(text, sep) {
 
 // názvy sloupců v CSV různých bank (bez diakritiky, malými písmeny); první shoda vyhrává
 const COLS = {
-  date: ["datum zauctovani", "datum provedeni", "datum transakce", "datum pohybu", "zauctovano", "datum", "booking date", "date", "den"],
+  date: ["datum zauctovani", "datum provedeni", "datum transakce", "datum pohybu", "zauctovano", "datum", "booking date", "date", "den", "splatnost"],
+  date2: ["odeslano", "datum odeslani"],
   amount: ["castka v mene uctu", "zauctovana castka", "castka", "objem", "obrat", "amount"],
   debit: ["debet", "odchozi", "vydaj", "na vrub", "debit"],
   credit: ["kredit", "prichozi", "prijem", "ve prospech", "credit"],
   vs: ["variabilni symbol", "var symbol", "vs"],
   ks: ["konstantni symbol", "konst symbol", "ks"],
   ss: ["specificky symbol", "spec symbol", "ss"],
-  name: ["nazev protiuctu", "nazev protistrany", "nazev uctu protistrany", "protistrana", "nazev obchodnika", "obchodnik", "misto transakce", "nazev prijemce", "prijemce", "platce", "counterparty", "nazev"],
+  name: ["nazev uctu prijemce", "nazev protiuctu", "nazev protistrany", "nazev uctu protistrany", "protistrana", "nazev obchodnika", "obchodnik", "misto transakce", "nazev prijemce", "prijemce", "platce", "counterparty", "nazev"],
   counter: ["protiucet", "cislo protiuctu", "ucet protistrany", "cislo uctu protistrany"],
+  desc: ["popis platby", "popis transakce", "popis"],
   note: ["zprava pro prijemce", "zprava", "popis transakce", "poznamka", "popis", "detail", "message", "identifikace transakce", "uzivatelska identifikace"],
   id: ["id pohybu", "id transakce", "reference banky", "reference"],
 };
@@ -340,12 +342,67 @@ export function parseCsvStatement(text) {
     }
     out.txs.push({
       id: get("id") ? `${get("id")}` : "",
-      date: dateOf(get("date")), amount,
-      name: get("name") || get("note"), vs: strip0(get("vs")), ks: strip0(get("ks")), ss: strip0(get("ss")),
-      counter: get("counter"), note: get("name") ? get("note") : "",
+      date: dateOf(get("date2")) || dateOf(get("date")), amount, // u karty je „odesláno“ den nákupu
+      name: get("name") || get("desc") || get("note"), vs: strip0(get("vs")), ks: strip0(get("ks")), ss: strip0(get("ss")),
+      counter: get("counter"), note: [get("desc"), get("note")].filter((x) => x && x !== (get("name") || get("desc") || get("note"))).join(" "),
     });
   }
   return finish(out);
+}
+
+/** SWIFT MT940 (nabízí ho Moneta a další banky). */
+export function parseMT940(text) {
+  const out = { account: "", from: null, to: null, txs: [] };
+  const fields = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = /^:(\d{2}[A-Z]?):(.*)$/.exec(line);
+    if (m) fields.push([m[1], m[2]]);
+    else if (fields.length && line.trim() && !/^-}?$/.test(line.trim())) fields[fields.length - 1][1] += "\n" + line;
+  }
+  let last = null;
+  for (const [tag, val] of fields) {
+    if (tag === "25") out.account = out.account || val.trim();
+    else if (tag === "61") {
+      const m = /^(\d{2})(\d{2})(\d{2})(\d{4})?(R?[CD])[A-Z]?([\d,.]+)/.exec(val.replace(/\s/g, ""));
+      if (!m) { last = null; continue; }
+      const amount = amountOf(m[6]);
+      const credit = m[5] === "C" || m[5] === "RD";
+      last = { id: (/\/\/(\S+)/.exec(val) || [])[1] || "", date: `20${m[1]}-${m[2]}-${m[3]}`, amount: amount == null ? null : credit ? Math.abs(amount) : -Math.abs(amount), name: "", vs: "", ks: "", ss: "", counter: "", note: "" };
+      out.txs.push(last);
+    } else if (tag === "86" && last) {
+      const flat = val.replace(/\n/g, "");
+      const sub = {};
+      for (const m of flat.matchAll(/\?(\d{2})([^?]*)/g)) sub[m[1]] = (sub[m[1]] || "") + m[2];
+      const text = Object.keys(sub).length ? ["20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "60", "61", "62", "63"].map((k) => sub[k] || "").join(" ").replace(/\s+/g, " ").trim() : val.replace(/\n/g, " ").trim();
+      const sym = symbols(`${text} ${flat}`);
+      last.vs = sym.vs; last.ks = sym.ks; last.ss = sym.ss;
+      last.name = ((sub["32"] || "") + (sub["33"] || "")).trim() || text.slice(0, 60);
+      last.counter = sub["31"] ? `${sub["31"]}${sub["30"] ? "/" + sub["30"] : ""}` : "";
+      last.note = text;
+    }
+  }
+  return finish(out);
+}
+
+/**
+ * Očekávané příjmy (vydané faktury) k platbám z výpisu: stejná částka, a když má faktura VS, tak i VS.
+ * Bez VS se páruje jen tehdy, když je kandidát jediný. Vrací [{ exp, tx }].
+ */
+export function matchExpected(txs, expected) {
+  const used = new Set();
+  const out = [];
+  for (const exp of [...expected].sort((a, b) => (a.splatnost < b.splatnost ? -1 : 1))) {
+    const from = exp.vystaveno ? new Date(Date.parse(exp.vystaveno) - 5 * 86400000).toISOString().slice(0, 10) : "";
+    const cands = txs.filter((t) => t.amount > 0 && !used.has(t.id) && Math.abs(t.amount - Number(exp.kolik)) < 0.01 && (!from || t.date >= from));
+    const ev = strip0(exp.vs);
+    let tx = ev ? cands.find((t) => strip0(t.vs) === ev) : null;
+    if (!tx) {
+      const ok = cands.filter((t) => !ev || !t.vs);
+      if (ok.length === 1) tx = ok[0];
+    }
+    if (tx) { used.add(tx.id); out.push({ exp, tx }); }
+  }
+  return out;
 }
 
 /** Výpis v jakémkoli podporovaném formátu: GPC, XML (camt.053, Fio) nebo CSV. */
@@ -358,5 +415,6 @@ export function parseStatement(text, fileName = "") {
     return { account: "", from: null, to: null, txs: [], format: "xml" };
   }
   if (/^07[45]/m.test(head) || /\.gpc$/i.test(fileName)) return { ...parseGPC(t), format: "gpc" };
+  if (/^:(20|25|60F):/m.test(head) && /^:61:/m.test(t)) return { ...parseMT940(t), format: "mt940" };
   return parseCsvStatement(t);
 }

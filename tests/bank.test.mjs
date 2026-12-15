@@ -131,3 +131,47 @@ test("výpis: GPC pořád funguje přes parseStatement", () => {
 test("výpis: CSV rozdělení s uvozovkami", () => {
   assert.deepEqual(splitCsv('a;"b;c";"d ""e"""\n', ";"), [["a", "b;c", 'd "e"']]);
 });
+
+import { matchExpected, parseMT940 } from "../js/bank.js";
+
+test("výpis: MT940", () => {
+  const mt = [":20:STMT2612", ":25:CZ1206000000000123456789", ":28C:12/1", ":60F:C261201CZK100000,00",
+    ":61:2612011201D5750,00NTRFNONREF//1111", ":86:?20Platba faktury?21VS2026015?30 0100?31123456789?32Testovací Shop s.r.o.",
+    ":61:2612031203C10000,00NTRFNONREF//2222", ":86:Prichozi platba VS:2026101 Klient spol",
+    ":62F:C261231CZK104250,00", "-"].join("\r\n");
+  const st = parseStatement(mt, "vypis.sta");
+  assert.equal(st.format, "mt940");
+  assert.equal(st.txs.length, 2);
+  assert.deepEqual([st.txs[0].date, st.txs[0].amount, st.txs[0].vs, st.txs[0].name, st.txs[0].id], ["2026-12-01", -5750, "2026015", "Testovací Shop s.r.o.", "1111"]);
+  assert.deepEqual([st.txs[1].amount, st.txs[1].vs], [10000, "2026101"]);
+  assert.equal(parseMT940(mt).account, "CZ1206000000000123456789");
+});
+
+test("očekávané příjmy: párování s výpisem", () => {
+  const txs = [
+    { id: "1", date: "2026-12-10", amount: 10000, vs: "2026101" },
+    { id: "2", date: "2026-12-11", amount: 5000, vs: "" },
+    { id: "3", date: "2026-12-12", amount: 5000, vs: "999" },
+    { id: "4", date: "2026-12-12", amount: 7000, vs: "" },
+    { id: "5", date: "2026-12-13", amount: 7000, vs: "" },
+    { id: "6", date: "2026-12-14", amount: -10000, vs: "2026101" },
+  ];
+  const exp = [
+    { id: "a", kolik: 10000, vs: "2026101", splatnost: "2026-12-20", vystaveno: "2026-12-01" },
+    { id: "b", kolik: 5000, vs: "2026102", splatnost: "2026-12-20" }, // VS nesedí u 3, u 2 VS chybí -> jediný kandidát 2
+    { id: "c", kolik: 7000, splatnost: "2026-12-20" }, // dva kandidáti bez VS -> nepárovat
+    { id: "d", kolik: 10000, vs: "2026101", splatnost: "2026-12-30", vystaveno: "2026-12-12" }, // platba z 10. už použitá
+  ];
+  const m = matchExpected(txs, exp);
+  assert.deepEqual(m.map((x) => [x.exp.id, x.tx.id]), [["a", "1"], ["b", "2"]]);
+});
+
+test("výpis: CSV z Monety (vymyšlená data)", () => {
+  const head = '"Číslo účtu";"IBAN";"Číslo protiúčtu";"Banka protiúčtu";"Název účtu příjemce";"Splatnost";"Odesláno";"Částka";"Měna";"Variabilní Symbol";"Specifický Symbol";"Konstantní Symbol";"Zpráva pro příjemce";"Poznámka pro mě";"Název kategorie";"Typ transakce";"Název trvalého příkazu";"Popis platby";"Popis platby 2";"Popis platby 3";"Bankovní reference";"Číslo karty";"Platební metoda"';
+  const r1 = '"111111111";"CZ0000000000000111111111";"";"";"";"03.12.2026";"02.12.2026";"-120,50";"CZK";"";"";"";"";"";"Jídlo";"Použití platební karty";"";"TESTOVACI KAVARNA PRAHA";"";"";"REF1";"1234********5678";"Karta"';
+  const r2 = '"111111111";"CZ0000000000000111111111";"222222";"0100";"Testovací Klient s.r.o.";"05.12.2026";"";"10000,00";"CZK";"2026101";"";"";"faktura 2026101";"";"";"Příchozí platba";"";"";"";"";"REF2";"";""';
+  const st = parseStatement("﻿" + [head, r1, r2].join("\r\n") + "\r\n", "export.csv");
+  assert.equal(st.txs.length, 2);
+  assert.deepEqual([st.txs[0].date, st.txs[0].amount, st.txs[0].name], ["2026-12-02", -120.5, "TESTOVACI KAVARNA PRAHA"]);
+  assert.deepEqual([st.txs[1].date, st.txs[1].amount, st.txs[1].name, st.txs[1].vs], ["2026-12-05", 10000, "Testovací Klient s.r.o.", "2026101"]);
+});

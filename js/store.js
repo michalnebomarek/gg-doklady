@@ -157,6 +157,38 @@ export class DemoStore {
     this.save();
   }
 
+  // ---- očekávané příjmy (vydané faktury)
+
+  async ocekavane() {
+    return (this.db.ocekavane || []).filter((x) => !x.prislo).sort((a, b) => (a.splatnost < b.splatnost ? -1 : 1));
+  }
+
+  async ocekavany(id) {
+    return (this.db.ocekavane || []).find((x) => x.id === id) || null;
+  }
+
+  async addOcekavany(x) {
+    const { blobs, ...rec } = x;
+    const full = { ...rec, id: `local-o-${Date.now()}` };
+    (this.db.ocekavane ||= []).push(full);
+    this.save();
+    return full;
+  }
+
+  async confirmOcekavany(id, pay) {
+    const x = (this.db.ocekavane || []).find((o) => o.id === id);
+    if (!x || x.prislo) throw new Error("očekávaný příjem nenalezen");
+    const rec = await this.addPrijem({ co: x.co, kolik: pay.kolik ?? x.kolik, kdy: pay.kdy, akce: x.akce || null, pozn: x.pozn || "", vs: x.vs || null, files: x.files || [], ocekavany: id });
+    Object.assign(x, { prislo: pay.kdy, prijem: rec.id });
+    this.save();
+    return rec;
+  }
+
+  async deleteOcekavany(id) {
+    this.db.ocekavane = (this.db.ocekavane || []).filter((x) => x.id !== id);
+    this.save();
+  }
+
   async addPrijem(p0) {
     const { blobs, ...p } = p0;
     const month = monthOf(p.kdy);

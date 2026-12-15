@@ -734,12 +734,13 @@ function masterIncomeHtml(mi, open = false) {
 }
 
 async function viewPrijmy(month) {
-  const [list, mi] = await Promise.all([store.prijmy(month), store.masterIncome().catch(() => null)]);
+  const [list, mi, ocekavane] = await Promise.all([store.prijmy(month), store.masterIncome().catch(() => null), store.ocekavane()]);
   const total = list.reduce((s, p) => s + Number(p.kolik), 0);
   $view.innerHTML = h`
     <main>
       ${monthSwitch(month, "prijmy")}
       <div class="summary"><div class="total num">${f.kc(total)} <small>· příjmy</small></div></div>
+      ${ocekavaneHtml(ocekavane)}
       ${list.length ? `<div class="list">${list.map((p) => h`
         <div class="row">
           <div class="t"><div class="name">${esc(p.co)}</div>
@@ -763,11 +764,19 @@ async function viewPrijem(month) {
       <a class="back" href="#/prijmy/${month}">${ICON.left}příjmy</a>
       <h1 class="title">nový příjem</h1>
       <form id="pf" novalidate>
+        <div class="field"><span class="lbl">už přišlo?</span>
+          <div class="choice">
+            <button type="button" class="on" data-exp="0">přišlo</button>
+            <button type="button" data-exp="1"><span class="dot pokladna"></span>očekávám platbu</button>
+          </div>
+          <p class="muted small" id="exp-help" hidden>vydaná faktura: uložím ji hned. potvrdí se sama, až nahraješ výpis z banky a platba se najde, nebo ručně.</p></div>
         <div class="field"><label for="co">za co</label><input id="co" placeholder="např. partnerství, tržby e-shop" autocomplete="off" value="${esc(pre?.co || "")}"></div>
         <div class="row2">
           <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" inputmode="decimal" placeholder="0,00" value="${pre?.kolik ? f.amountInput(pre.kolik) : ""}"></div>
-          <div class="field"><label for="kdy">kdy přišlo</label><input id="kdy" type="date" value="${kdy}"></div>
+          <div class="field" id="f-kdy"><label for="kdy">kdy přišlo</label><input id="kdy" type="date" value="${kdy}"></div>
+          <div class="field" id="f-spl" hidden><label for="splatnost">splatnost</label><input id="splatnost" type="date" value="${plusDays(f.today(), 14)}"></div>
         </div>
+        <div class="field" id="f-vs" hidden><label for="vs">variabilní symbol (pomůže spárovat platbu)</label><input id="vs" inputmode="numeric" autocomplete="off"></div>
         <div class="field"><label for="akce">akce</label><select id="akce"><option value="">bez akce</option>${akce.map((a) => `<option>${esc(a.name)}</option>`).join("")}<option value="${NEW}">+ nová akce…</option></select>
           <div id="pf-new" hidden>${newItemRow("akce", "např. Giro d’Italia 2027")}</div></div>
         <div class="field"><label for="pozn">poznámka</label><input id="pozn" autocomplete="off"></div>
@@ -781,7 +790,20 @@ async function viewPrijem(month) {
   const picker = document.createElement("input");
   picker.type = "file";
   picker.accept = "image/*,application/pdf";
-  picker.onchange = () => { file = picker.files[0] || null; document.getElementById("pf-name").textContent = file ? file.name : ""; };
+  let expected = false;
+  picker.onchange = async () => {
+    file = picker.files[0] || null;
+    document.getElementById("pf-name").textContent = file ? file.name : "";
+    if (!file) return;
+    // vydaná faktura s QR platbou: doplní částku, VS a splatnost
+    const qr = await findPaymentQR(file).catch(() => null);
+    if (!qr || !document.getElementById("pf")) return;
+    const el = (id) => document.getElementById(id);
+    if (qr.amount != null && qr.currency === "CZK" && !parseAmount(el("kolik").value)) el("kolik").value = f.amountInput(qr.amount);
+    if (qr.vs && !el("vs").value) el("vs").value = qr.vs;
+    if (qr.dueDate) el("splatnost").value = qr.dueDate;
+    document.getElementById("pf-name").textContent = `${file.name} · z QR: ${[qr.amount != null ? f.kc(qr.amount) : "", qr.vs ? "VS " + qr.vs : "", qr.dueDate ? "splatnost " + f.dateShort(qr.dueDate) : ""].filter(Boolean).join(", ")}`;
+  };
 
   async function pfAddAkce() {
     const name = await store.addAkce(document.getElementById("new-akce").value);
@@ -801,6 +823,14 @@ async function viewPrijem(month) {
   $view.onclick = async (e) => {
     const act = e.target.closest("[data-act]")?.dataset.act;
     if (act === "pf-file") picker.click();
+    const ex = e.target.closest("[data-exp]");
+    if (ex) {
+      expected = ex.dataset.exp === "1";
+      document.querySelectorAll("[data-exp]").forEach((b) => b.classList.toggle("on", b === ex));
+      for (const id of ["f-spl", "f-vs", "exp-help"]) document.getElementById(id).hidden = !expected;
+      document.getElementById("f-kdy").hidden = expected;
+      return;
+    }
     if (act === "new-akce") await pfAddAkce();
     if (act === "cancel-akce") { document.getElementById("pf-new").hidden = true; document.getElementById("akce").value = ""; }
     if (act !== "pf-save") return;
@@ -809,6 +839,22 @@ async function viewPrijem(month) {
     const date = document.getElementById("kdy").value || f.today();
     if (!co || kolik == null || kolik <= 0) {
       document.getElementById("warn").innerHTML = `<div class="msg err">vyplň, za co to je a kolik přišlo</div>`;
+      return;
+    }
+    if (expected) {
+      const splatnost = document.getElementById("splatnost").value;
+      if (!splatnost) { document.getElementById("warn").innerHTML = `<div class="msg err">vyplň splatnost</div>`; return; }
+      const ext = file ? extensionOf(file.name, file.type) : "";
+      e.target.closest("[data-act]").textContent = "ukládám…";
+      const rec = await store.addOcekavany({
+        blobs: file ? [file] : [], co, kolik, splatnost, vystaveno: f.today(), vs: document.getElementById("vs").value.replace(/\D/g, "").replace(/^0+/, "") || null,
+        akce: [NEW, ""].includes(document.getElementById("akce").value) ? null : document.getElementById("akce").value, pozn: document.getElementById("pozn").value.trim(),
+        files: file ? [{ name: unpaidFileName(splatnost, co, ext).replace(/^k zaplacení/, "očekávaný příjem"), mime: file.type, size: file.size }] : [],
+      }).catch((err) => { document.getElementById("warn").innerHTML = `<div class="msg err">uložení se nepovedlo: ${esc(err.message)}</div>`; return null; });
+      if (!rec) { e.target.closest("[data-act]").textContent = "zkusit znovu"; return; }
+      showWarnings();
+      toast("očekávaný příjem uložen");
+      location.hash = "#/prehled";
       return;
     }
     const m = monthOf(date);
@@ -824,7 +870,7 @@ async function viewPrijem(month) {
 /** Celkový přehled: faktury k zaplacení, náklady po měsících (firemní a osobní), příjmy. */
 async function viewPrehled() {
   $view.innerHTML = `<main><h1 class="title">přehled</h1><p class="muted">načítám měsíce z tabulky…</p></main>`;
-  const [all, mi, prijmyAll, faktury] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.faktury()]);
+  const [all, mi, prijmyAll, faktury, ocekavane] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.faktury(), store.ocekavane()]);
   const by = new Map();
   for (const d of all) {
     const m = d.month || monthOf(d.kdy);
@@ -844,6 +890,7 @@ async function viewPrehled() {
   $view.innerHTML = h`<main>
     <h1 class="title">přehled</h1>
     ${fakturyHtml(faktury)}
+    ${ocekavaneHtml(ocekavane)}
     <h2 class="block-h">náklady</h2>
     ${[...years].map(([y, t]) => `<div class="summary"><div class="total num">${f.kc(t.firm)} <small>· firemní ${y}</small></div>
       <div class="split"><span>osobní <b class="num">${f.kc(t.os)}</b></span><span>dohromady <b class="num">${f.kc(t.firm + t.os)}</b></span></div></div>`).join("")}
@@ -858,6 +905,82 @@ async function viewPrehled() {
         ${masterIncomeList(mi)}
       </div>` : ""}
   </main>`;
+}
+
+function incomeDueText(days) {
+  if (days === 0) return "splatnost dnes";
+  const n = Math.abs(days);
+  const dny = n === 1 ? "den" : n <= 4 ? "dny" : "dní";
+  return days > 0 ? `splatnost za ${n} ${dny}` : `${n} ${dny} po splatnosti`;
+}
+
+/** Očekávané příjmy (vydané faktury, čekáme na platbu). */
+function ocekavaneHtml(list) {
+  if (!list?.length) return "";
+  const today = f.today();
+  const total = list.reduce((a, x) => a + Number(x.kolik || 0), 0);
+  return h`<h2 class="section-h"><span class="dot pokladna"></span>očekávané příjmy · ${list.length} · ${f.kc(total)}</h2>
+    <div class="list mb">${list.map((x) => {
+      const days = daysUntil(x.splatnost, today);
+      return h`<a class="row" href="#/ocekavany/${esc(x.id)}">
+        <div class="t"><div class="name">${esc(x.co)}</div>
+          <div class="meta">${days < 0 ? `<span class="dot pend"></span><b>${incomeDueText(days)}</b>` : incomeDueText(days)} · ${f.dateShort(x.splatnost)}${x.vs ? ` · VS ${esc(x.vs)}` : ""}</div></div>
+        <div class="r">${f.kc(x.kolik)}</div></a>`;
+    }).join("")}</div>`;
+}
+
+/** Očekávaný příjem: detail, „přišlo“ s datem a smazání. */
+async function viewOcekavany(id) {
+  const x = await store.ocekavany(id);
+  if (!x) { $view.innerHTML = `<main><a class="back" href="#/prehled">${ICON.left}přehled</a><div class="empty">tenhle příjem tu není.</div></main>`; return; }
+  if (x.prislo) { location.hash = `#/prijmy/${monthOf(x.prislo)}`; return; }
+  const days = daysUntil(x.splatnost, f.today());
+  $view.innerHTML = h`
+    <main>
+      <a class="back" href="#/prehled">${ICON.left}přehled</a>
+      <h1 class="title">${esc(x.co)}</h1>
+      <p class="big-amount num">${f.kc(x.kolik)}</p>
+      <p class="alert"><span class="dot ${days < 0 ? "pend" : "pokladna"}"></span>${incomeDueText(days)}</p>
+      <div class="facts">
+        <div><span>splatnost</span><b>${f.date(x.splatnost)}</b></div>
+        ${x.vs ? `<div><span>variabilní symbol</span><b>${esc(x.vs)}</b></div>` : ""}
+        <div><span>akce</span><b>${esc(x.akce || "bez akce")}</b></div>
+        ${x.pozn ? `<div><span>poznámka</span><b>${esc(x.pozn)}</b></div>` : ""}
+        ${x.vystaveno ? `<div><span>uloženo</span><b>${f.date(x.vystaveno)}</b></div>` : ""}
+      </div>
+      ${(x.files || []).length ? `<ul class="files">${x.files.map((y) => `<li><span class="ext">${esc(extensionOf(y.name, y.mime))}</span><span>${y.url ? `<a href="${esc(y.url)}" target="_blank" rel="noopener">${esc(y.name)}</a>` : esc(y.name)}</span></li>`).join("")}</ul>` : ""}
+      <h2 class="block-h mt">přišlo?</h2>
+      <p class="muted small">potvrdí se samo, až nahraješ výpis z banky a platba se v něm najde. nebo to potvrď tady.</p>
+      <div class="row2">
+        <div class="field"><label for="okdy">kdy přišlo</label><input id="okdy" type="date" value="${f.today()}"></div>
+        <div class="field"><label for="okolik">kolik (Kč)</label><input id="okolik" inputmode="decimal" value="${f.amountInput(x.kolik)}"></div>
+      </div>
+      <div id="warn"></div>
+      <p class="mt"><button class="btn ghost small" data-act="delo">smazat (nahráno omylem)</button></p>
+    </main>
+    <div class="cta"><button class="btn" data-act="prislo">přišlo, zapsat příjem</button></div>`;
+  $view.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.act === "delo") {
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "opravdu smazat? klepni znovu"; return; }
+      b.textContent = "mažu…";
+      try { await store.deleteOcekavany(x.id); } catch (err) { toast(err.message); return; }
+      showWarnings(); toast("smazáno"); location.hash = "#/prehled";
+      return;
+    }
+    if (b.dataset.act !== "prislo") return;
+    const kdy = document.getElementById("okdy").value || f.today();
+    const kolik = parseAmount(document.getElementById("okolik").value);
+    if (kolik == null || kolik <= 0) { document.getElementById("warn").innerHTML = `<div class="msg err">vyplň částku</div>`; return; }
+    if (store.hasMonthFolders && (x.files || []).length && !store.hasMonthFolders(monthOf(kdy)) && !(await chooseMonthFolders(monthOf(kdy)))) return;
+    b.textContent = "zapisuju…"; b.disabled = true;
+    try { await store.confirmOcekavany(x.id, { kdy, kolik }); }
+    catch (err) { document.getElementById("warn").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; b.textContent = "zkusit znovu"; b.disabled = false; return; }
+    showWarnings();
+    toast(`příjem ${f.kc(kolik)} zapsán`);
+    location.hash = `#/prijmy/${monthOf(kdy)}`;
+  };
 }
 
 /** Faktury, které čekají na zaplacení (nahoře na přehledu a v dokladech). */
@@ -989,7 +1112,7 @@ async function route() {
   window.scrollTo(0, 0);
   // každá obrazovka si nastaví vlastní obsluhu, staré se zahodí
   $view.onclick = $view.oninput = $view.onchange = $view.onkeydown = null;
-  const menuPage = { faktura: "prehled", zapujcka: "zapujcky", prijem: "prijmy", doklad: "doklady", novy: "doklady", vyber: "doklady" }[page] || page || "prehled";
+  const menuPage = { faktura: "prehled", ocekavany: "prehled", zapujcka: "zapujcky", prijem: "prijmy", doklad: "doklady", novy: "doklady", vyber: "doklady" }[page] || page || "prehled";
   document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("on", a.dataset.page === menuPage));
   document.getElementById("sheet")?.remove();
   switch (page) {
@@ -997,6 +1120,7 @@ async function route() {
     case "hotovo": return viewHotovo();
     case "doklad": return viewDoklad(decodeURIComponent(arg));
     case "faktura": return viewFaktura(decodeURIComponent(arg));
+    case "ocekavany": return viewOcekavany(decodeURIComponent(arg));
     case "prijmy": return viewPrijmy(valid(arg));
     case "prijem": return viewPrijem(valid(arg));
     case "vyrovnani": return viewVyrovnani();

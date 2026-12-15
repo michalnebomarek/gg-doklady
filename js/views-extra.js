@@ -1,6 +1,6 @@
 // Obrazovky: kontrola měsíce s výpisem z banky, výběr hotovosti, zápůjčky.
 import * as f from "./format.js";
-import { decodeStatement, demoGPC, parseGPC, parseStatement, reconcile } from "./bank.js";
+import { decodeStatement, demoGPC, matchExpected, parseGPC, parseStatement, reconcile } from "./bank.js";
 import { extensionOf, monthOf, numberGaps, parseAmount } from "./logic.js";
 import { $view, ICON, esc, h, pickFile, showSheet, state, store, toast } from "./ui.js";
 
@@ -91,6 +91,9 @@ export async function viewKontrola(month) {
   const issues = c.res ? c.res.unmatchedTx : [];
   const out = issues.filter((t) => t.amount < 0);
   const inc = issues.filter((t) => t.amount > 0);
+  // vydané faktury, na které čekáme: platby z výpisu, které k nim sedí
+  const expMatches = matchExpected(inc, await store.ocekavane());
+  const expByTx = new Map(expMatches.map((m) => [m.tx.id, m.exp]));
 
   $view.innerHTML = h`
     <main>
@@ -118,8 +121,12 @@ export async function viewKontrola(month) {
           <button class="chip" data-tx="${esc(tx.id)}" data-do="vyber">výběr hotovosti</button>
           <button class="chip" data-tx="${esc(tx.id)}" data-do="more">jiné…</button>`)).join("")}</div>` : ""}
 
-      ${inc.length ? h`<h2 class="section-h">příchozí platby, které appka nezná · ${inc.length}</h2>
-        <div class="list">${inc.map((tx) => txRow(tx, `
+      ${expMatches.length ? h`<h2 class="section-h"><span class="dot pokladna"></span>zaplacené očekávané příjmy · ${expMatches.length}</h2>
+        <p class="muted small">${c.isDraft ? "po uložení kontroly se zapíšou jako příjmy samy." : "klepni na potvrdit a zapíšou se jako příjmy."}</p>
+        <div class="list">${expMatches.map(({ tx, exp }) => txRow(tx, `<span class="pill">${esc(exp.co)}</span>${c.isDraft ? "" : ` <button class="chip on" data-tx="${esc(tx.id)}" data-do="exp">potvrdit</button>`}`)).join("")}</div>` : ""}
+
+      ${inc.filter((t) => !expByTx.has(t.id)).length ? h`<h2 class="section-h">příchozí platby, které appka nezná · ${inc.filter((t) => !expByTx.has(t.id)).length}</h2>
+        <div class="list">${inc.filter((t) => !expByTx.has(t.id)).map((tx) => txRow(tx, `
           <button class="chip" data-tx="${esc(tx.id)}" data-do="prijem">je to příjem</button>
           <button class="chip" data-tx="${esc(tx.id)}" data-do="zapujcka">zápůjčka</button>
           <button class="chip" data-tx="${esc(tx.id)}" data-do="ignore">bez dokladu</button>`)).join("")}</div>` : ""}
@@ -183,6 +190,11 @@ export async function viewKontrola(month) {
     if (act === "save-st") {
       await store.saveStatement(month, draft.st);
       draft = null;
+      let conf = 0;
+      for (const { tx, exp } of expMatches) {
+        try { await store.confirmOcekavany(exp.id, { kdy: tx.date, kolik: tx.amount, txId: tx.id }); conf++; } catch (e) { toast(e.message); }
+      }
+      if (conf) toast(`${f.plural(conf, "očekávaný příjem potvrzen", "očekávané příjmy potvrzeny", "očekávaných příjmů potvrzeno")} z výpisu`);
       const n = (await pendingPayments(month)).length;
       toast(n ? `uloženo. ${f.plural(n, "platba čeká", "platby čekají", "plateb čeká")} na doklad` : "uloženo, všechno sedí");
       location.hash = `#/doklady/${month}`;
@@ -213,6 +225,14 @@ export async function viewKontrola(month) {
     if (!tx) return;
     const amount = Math.abs(tx.amount);
     switch (b.dataset.do) {
+      case "exp": {
+        const exp = expByTx.get(tx.id);
+        if (!exp) return;
+        b.textContent = "zapisuju…";
+        try { await store.confirmOcekavany(exp.id, { kdy: tx.date, kolik: amount, txId: tx.id }); toast(`příjem ${f.kc(amount)} zapsán`); } catch (e) { toast(e.message); }
+        viewKontrola(month);
+        break;
+      }
       case "doklad":
         state.pending = [];
         state.prefill = { co: tx.name, kolik: amount, kdy: tx.date, vs: tx.vs, back };
