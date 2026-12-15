@@ -20,8 +20,10 @@ export function googleSection() {
         <button class="btn sec small" data-g="sheet">jiná tabulka</button>
         <button class="btn sec small" data-g="folder">jiná složka</button>
         <button class="btn sec small" data-g="attach">připojit složky měsíce</button>
+        <button class="btn sec small" data-g="diag">co appka v tabulce vidí</button>
         <button class="btn ghost small" data-g="disconnect">odpojit</button>
       </div>
+      <div id="g-msg"></div>
       <p class="muted mt small">„připojit složky měsíce“ použij, když už složka měsíce s Karta a Pokladna na disku je (založil jsi ji ručně). jinak si ji appka založí sama.</p>
     </section>`;
   }
@@ -83,6 +85,15 @@ export async function handleGoogleClick(e, rerender) {
       await startGoogle();
       toast("připojeno ke googlu");
       location.hash = "#/";
+      return true;
+    }
+    if (act === "diag") {
+      msg("čtu tabulku…", "warn");
+      const d = await store.diagnose();
+      const el = document.getElementById("g-msg");
+      const lines = d.months.map((m) => `<div><span>${esc(m.title)}</span><b>${m.ok ? `${m.rows} řádků` : esc(m.err || "nenašla hlavičku (fa) nebo řádek Celkem")}</b></div>`).join("");
+      el.innerHTML = h`<div class="facts flat mt">${lines || `<div><span>měsíční listy</span><b>žádné nenalezeny</b></div>`}</div>
+        ${d.other.length ? `<p class="muted small mt">ostatní listy (appka je nečte jako měsíce): ${esc(d.other.join(", "))}</p>` : ""}`;
       return true;
     }
     if (act === "checkkey") {

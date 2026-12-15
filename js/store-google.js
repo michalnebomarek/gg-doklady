@@ -16,13 +16,15 @@ import { cellDate, findLayout, fixSumFormula, fstr, nextFromRows, parseMonthRows
 
 const LOG = "_appka";
 const MONTHS = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
-const MONTH_SHEET = new RegExp(`^(${MONTHS.join("|")}) (\\d{2})$`);
+// tolerantní: "Listopad 26", "listopad 2026", "Listopad26", "Listopad_26"
+const MONTH_SHEET = new RegExp(`^\\s*(${MONTHS.join("|")})[\\s_-]*(?:20)?(\\d{2})\\s*$`, "i");
 const CHUNK = 40000; // max. znaků JSON v jedné buňce deníku
 
 function sheetToMonth(title) {
   const m = MONTH_SHEET.exec(title);
   if (!m) return null;
-  return `20${m[2]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, "0")}`;
+  const i = MONTHS.findIndex((x) => x.toLowerCase() === m[1].toLowerCase());
+  return `20${m[2]}-${String(i + 1).padStart(2, "0")}`;
 }
 
 const APP_SHEETS = {
@@ -142,6 +144,29 @@ export class GoogleStore {
     return [...this.sheets.keys()].map((t) => ({ title: t, month: sheetToMonth(t) })).filter((x) => x.month).sort((a, b) => (a.month < b.month ? -1 : 1));
   }
 
+  /** Skutečný název listu měsíce v tabulce (může se lišit zápisem), jinak nový název. */
+  monthTitle(month) {
+    const found = this.monthSheets().find((x) => x.month === month);
+    return found ? found.title : sheetName(month);
+  }
+
+  /** Co appka v tabulce vidí: měsíční listy a kolik z nich přečte řádků. Jen pro Michala na obrazovce. */
+  async diagnose() {
+    const all = [...this.sheets.keys()];
+    const months = this.monthSheets();
+    const out = [];
+    for (const m of months) {
+      try {
+        const { rows, layout } = await this.sheetRows(m.month, true);
+        out.push({ title: m.title, month: m.month, rows: rows.length, ok: !!layout });
+      } catch (e) {
+        out.push({ title: m.title, month: m.month, rows: 0, ok: false, err: e.message });
+      }
+    }
+    const other = all.filter((t) => !months.some((m) => m.title === t) && !(t in APP_SHEETS));
+    return { months: out, other };
+  }
+
   hasMonthFolders(month) {
     const f = this.db.folders[month];
     return !!(f?.karta && f?.pokladna);
@@ -171,7 +196,7 @@ export class GoogleStore {
   }
 
   async ensureMonthSheet(month) {
-    const title = sheetName(month);
+    const title = this.monthTitle(month);
     if (this.sheets.has(title)) return title;
     // založí se jako kopie posledního měsíce, z kopie se smažou položky (je to nový list appky)
     const prev = this.monthSheets().filter((s) => s.month < month).pop() || this.monthSheets().pop();
@@ -206,7 +231,7 @@ export class GoogleStore {
 
   /** Řádky měsíčního listu (z tabulky). */
   async sheetRows(month, fresh = false) {
-    const title = sheetName(month);
+    const title = this.monthTitle(month);
     if (!this.sheets.has(title)) return { title, rows: [], layout: null, values: [] };
     const c = this.monthCache.get(month);
     if (c && !fresh && Date.now() - c.at < 60_000) return c;

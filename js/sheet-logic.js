@@ -5,12 +5,12 @@ const low = (v) => String(v ?? "").trim().toLowerCase();
 
 /** Najde řádek s hlavičkou (A = "fa") a řádek "Celkem". Indexy od 0. */
 export function findLayout(values) {
-  let headerRow = values.findIndex((r) => low(r?.[0]) === "fa");
+  let headerRow = values.findIndex((r) => ["fa", "fa.", "č", "č.", "číslo"].includes(low(r?.[0])));
   if (headerRow < 0) headerRow = values.findIndex((r) => low(r?.[1]) === "co" && low(r?.[2]) === "kolik");
   if (headerRow < 0) return null;
   let totalRow = -1;
   for (let i = headerRow + 1; i < values.length; i++) {
-    if (low(values[i]?.[0]).startsWith("celkem") || low(values[i]?.[1]).startsWith("celkem")) { totalRow = i; break; }
+    if ([0, 1, 2, 3].some((c) => low(values[i]?.[c]).startsWith("celkem"))) { totalRow = i; break; }
   }
   if (totalRow < 0) return null;
   return { headerRow, totalRow };
