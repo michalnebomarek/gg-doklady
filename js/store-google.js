@@ -1,7 +1,7 @@
 // Úložiště napojené na Google Disk a účetní tabulku. Stejné rozhraní jako DemoStore.
 //
 // Co kam jde:
-// - soubory: <Účetnictví>/<Měsíc RR>/Karta|Pokladna, příjmy do <Měsíc RR>/Příjmy, smlouvy do <Účetnictví>/Zápůjčky
+// - soubory: <Účetnictví>/<RRMM_Měsíc>/Karta|Pokladna, příjmy do <RRMM_Měsíc>/Příjmy, smlouvy do <Účetnictví>/Zápůjčky
 // - měsíční list "<Měsíc RR>": řádek nad "Celkem" (A–I, číslo dokladu je proklik na soubor)
 // - listy, které appka založí a spravuje: Kategorie, Akce, Příjmy, Zápůjčky, Pokladna, Přehled, _appka (skrytý)
 // - _appka je deník appky: jen se do něj přidávají řádky, z něj se při startu složí stav.
@@ -9,7 +9,7 @@
 // podle výpisu a vlastní list Přehled, který celý generuje sama.
 
 import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
-import { monthLabel, sheetName } from "./format.js";
+import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
 import { learn, monthOf, nextNumber } from "./logic.js";
 import { cellDate, findLayout, fixSumFormula, fstr, nextFromRows, parseMonthRows, rowValues } from "./sheet-logic.js";
@@ -151,7 +151,7 @@ export class GoogleStore {
   async ensureMonthFolders(month) {
     let f = this.db.folders[month];
     if (f?.karta && f?.pokladna) return f;
-    const monthFolder = f?.month ? { id: f.month } : await G.ensureFolder(sheetName(month), this.cfg.rootFolderId);
+    const monthFolder = f?.month ? { id: f.month } : await G.ensureFolder(folderName(month), this.cfg.rootFolderId);
     const karta = f?.karta ? { id: f.karta } : await G.ensureFolder("Karta", monthFolder.id);
     const pokladna = f?.pokladna ? { id: f.pokladna } : await G.ensureFolder("Pokladna", monthFolder.id);
     f = { month: monthFolder.id, karta: karta.id, pokladna: pokladna.id, prijmy: f?.prijmy || null };

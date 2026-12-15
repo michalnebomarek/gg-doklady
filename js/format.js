@@ -44,6 +44,12 @@ export function sheetName(month) {
   return `${MONTHS_SHEET[m - 1]} ${String(y).slice(2)}`;
 }
 
+/** "2026-11" -> "2611_Listopad" (název měsíční složky na Disku) */
+export function folderName(month) {
+  const [y, m] = month.split("-").map(Number);
+  return `${String(y).slice(2)}${String(m).padStart(2, "0")}_${MONTHS_SHEET[m - 1]}`;
+}
+
 /** Posun měsíce: shiftMonth("2026-12", 1) -> "2027-01" */
 export function shiftMonth(month, delta) {
   const [y, m] = month.split("-").map(Number);

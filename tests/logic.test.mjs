@@ -94,3 +94,8 @@ test("QR Platba a QR Faktura", () => {
   assert.equal(L.parseQRPayment("SID*1.0*ID:FA15*DD:20261201*AM:1210*VS:15").date, "2026-12-01");
   assert.equal(L.parseQRPayment("https://example.com"), null);
 });
+
+test("název měsíční složky", () => {
+  assert.equal(F.folderName("2026-11"), "2611_Listopad");
+  assert.equal(F.folderName("2027-01"), "2701_Leden");
+});

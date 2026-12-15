@@ -56,7 +56,12 @@ async function getTokenClient() {
   await loadScript("https://accounts.google.com/gsi/client");
   const cfg = loadConfig();
   if (!cfg.clientId) throw new Error("chybí Client ID (nastavení → google)");
-  tokenClient = window.google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: SCOPE, callback: () => {} });
+  tokenClient = window.google.accounts.oauth2.initTokenClient({
+    client_id: cfg.clientId,
+    scope: SCOPE,
+    callback: (r) => tokenClient.callback?.(r),
+    error_callback: (e) => tokenClient.error_callback?.(e),
+  });
   return tokenClient;
 }
 
@@ -66,13 +71,32 @@ export async function getToken(interactive = false) {
   const client = await getTokenClient();
   const cfg = loadConfig();
   return new Promise((resolve, reject) => {
+    let done = false;
+    // Pozor: některé prohlížeče hlásí "okno zavřeno" dřív, než Google pošle token
+    // (zabezpečení mezi okny). Proto na zavření okna jen chvíli počkáme.
+    let closedTimer = null;
     client.callback = (resp) => {
+      if (done) return;
+      done = true;
+      clearTimeout(closedTimer);
       if (resp.error) return reject(new Error(`přihlášení se nepovedlo (${resp.error})`));
       token = { access_token: resp.access_token, expires_at: Date.now() + Number(resp.expires_in || 3600) * 1000 };
       saveConfig({ signedIn: true });
       resolve(token.access_token);
     };
-    client.error_callback = (err) => reject(new Error(err?.type === "popup_closed" ? "přihlašovací okno bylo zavřené" : "přihlášení se nepovedlo"));
+    client.error_callback = (err) => {
+      if (done) return;
+      if (err?.type === "popup_closed") {
+        closedTimer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          reject(new Error("přihlašovací okno se zavřelo a Google nevrátil přístup. zkus to prosím znovu."));
+        }, 20000);
+        return;
+      }
+      done = true;
+      reject(new Error(err?.type === "popup_failed_to_open" ? "prohlížeč zablokoval přihlašovací okno. povol vyskakovací okna pro tuhle stránku." : `přihlášení se nepovedlo (${err?.type || "neznámá chyba"})`));
+    };
     client.requestAccessToken({ prompt: interactive && !cfg.signedIn ? "consent" : "", hint: cfg.email || undefined });
   });
 }
@@ -133,7 +157,12 @@ export async function pick(kind, title) {
   } else {
     view = new g.DocsView(g.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMimeTypes("application/vnd.google-apps.folder").setMode(g.DocsViewMode.LIST);
   }
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    const shown = setTimeout(() => {
+      if (!document.querySelector(".picker-dialog, .picker.modal-dialog, iframe[src*='docs.google.com/picker']")) {
+        reject(new Error("okno pro výběr z disku se neotevřelo. zkontroluj v Google Cloud, že je zapnutá Google Picker API a že API klíč má povolenou adresu https://michalnebomarek.github.io/*"));
+      }
+    }, 15000);
     const builder = new g.PickerBuilder()
       .addView(view)
       .setOAuthToken(tok)
@@ -141,7 +170,9 @@ export async function pick(kind, title) {
       .setAppId(cfg.appId)
       .setLocale("cs")
       .setTitle(title)
+      .setOrigin(`${location.protocol}//${location.host}`)
       .setCallback((data) => {
+        clearTimeout(shown);
         if (data.action === g.Action.PICKED) resolve(data.docs.map((d) => ({ id: d.id, name: d.name })));
         else if (data.action === g.Action.CANCEL) resolve([]);
       });

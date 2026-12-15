@@ -2,7 +2,7 @@
 import * as G from "./google.js";
 import { GoogleStore } from "./store-google.js";
 import { monthOf } from "./logic.js";
-import { monthLabel, sheetName, today } from "./format.js";
+import { folderName, monthLabel, today } from "./format.js";
 import { $view, esc, h, setStore, showSheet, store, toast } from "./ui.js";
 
 /** Sekce "google" v nastavení. Vrací HTML; obsluhu řeší handleGoogleClick. */
@@ -58,18 +58,22 @@ export async function handleGoogleClick(e, rerender) {
       if (!apiKey || !/^\d+$/.test(appId)) return msg("vyplň API klíč a číslo projektu (jen číslice)"), true;
       G.saveConfig({ clientId, apiKey, appId });
       b.textContent = "přihlašuju…";
+      msg("otevřelo se okno Googlu. přihlas se a povol přístup. když okno nevidíš, povol pro tuhle stránku vyskakovací okna.", "warn");
       await G.getToken(true);
+      msg("přihlášeno. teď vyber tabulku…", "ok");
       let cfg = G.loadConfig();
       if (!cfg.sheetId) {
         const [s] = await G.pick("sheet", "vyber účetní tabulku (poprvé tu TEST kopii)");
         if (!s) return rerender(), true;
         cfg = G.saveConfig({ sheetId: s.id, sheetName: s.name });
       }
+      msg("tabulka vybraná. teď vyber složku…", "ok");
       if (!cfg.rootFolderId) {
         const [f] = await G.pick("folder", "vyber složku Účetnictví (poprvé tu TEST složku)");
         if (!f) return rerender(), true;
         cfg = G.saveConfig({ rootFolderId: f.id, rootFolderName: f.name });
       }
+      msg("načítám tabulku…", "ok");
       await startGoogle();
       toast("připojeno ke googlu");
       location.hash = "#/";
@@ -95,6 +99,8 @@ export async function handleGoogleClick(e, rerender) {
     }
   } catch (err) {
     msg(err.message);
+    const btn = document.querySelector("[data-g=connect]");
+    if (btn) btn.textContent = "zkusit znovu";
   }
   return true;
 }
@@ -150,7 +156,7 @@ export const googleStarted = () => started;
 export function chooseMonthFolders(month) {
   return new Promise((resolve) => {
     showSheet([
-      { label: `založit novou složku „${sheetName(month)}“ s Karta a Pokladna`, act: async () => {
+      { label: `založit novou složku „${folderName(month)}“ s Karta a Pokladna`, act: async () => {
         try { await store.ensureMonthFolders(month); resolve(true); } catch (err) { toast(err.message); resolve(false); }
       } },
       { label: "složka už na disku je: vybrat Karta a Pokladna", act: async () => {
