@@ -1167,10 +1167,10 @@ async function viewNastaveni() {
         <p class="muted">podle těchhle slov appka navrhuje kategorii. když kategorii při ukládání změníš, appka si to zapamatuje.</p>
         <table class="kvlist">${cats.map((c) => `<tr><td>${esc(c.name)}</td><td class="kw">${esc((c.keywords || []).join(", "))}${(c.learned || []).length ? `<br><em>naučeno: ${esc(c.learned.join(", "))}</em>` : ""}</td></tr>`).join("")}</table>
       </section>
-      <section class="card">
-        <h2>${store.mode === "demo" ? "zkušební data" : "zkušební data (v režimu google se nepoužívají)"}</h2>
+      ${store.mode === "demo" ? `<section class="card">
+        <h2>zkušební data</h2>
         <button class="btn sec small" data-act="reset">vrátit zkušební data na začátek</button>
-      </section>
+      </section>` : ""}
       <p class="muted foot">gg doklady · verze <span id="ver"></span></p>
     </main>`;
   document.getElementById("ver").textContent = window.GG_VERSION || "";

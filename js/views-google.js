@@ -22,9 +22,9 @@ export function googleSection() {
       <div class="hrow wrap mt">
         <button class="btn sec small" data-g="sheet">jiná tabulka</button>
         <button class="btn sec small" data-g="folder">jiná složka</button>
-        <button class="btn sec small" data-g="attach">připojit složky měsíce</button>
+        ${store.db?.sladeno ? "" : `<button class="btn sec small" data-g="attach">připojit složky měsíce</button>
         <button class="btn sec small" data-g="diag">co appka v tabulce vidí</button>
-        <button class="btn sec small" data-g="restyle">nový vzhled měsíčních listů</button>
+        <button class="btn sec small" data-g="restyle">nový vzhled měsíčních listů</button>`}
         <button class="btn ghost small" data-g="disconnect">odpojit</button>
       </div>
       <div id="g-msg"></div>
