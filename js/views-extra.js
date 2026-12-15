@@ -1,6 +1,6 @@
 // Obrazovky: kontrola měsíce s výpisem z banky, výběr hotovosti, zápůjčky.
 import * as f from "./format.js";
-import { decodeStatement, demoGPC, parseGPC, reconcile } from "./bank.js";
+import { decodeStatement, demoGPC, parseGPC, parseStatement, reconcile } from "./bank.js";
 import { extensionOf, monthOf, numberGaps, parseAmount } from "./logic.js";
 import { $view, ICON, esc, h, pickFile, showSheet, state, store, toast } from "./ui.js";
 
@@ -105,8 +105,8 @@ export async function viewKontrola(month) {
           <div class="hrow wrap"><button class="btn small" data-act="save-st">uložit kontrolu</button><button class="btn ghost small" data-act="drop-st">zahodit</button></div>`
         : c.st ? h`<p class="muted">${f.date(c.st.from)} – ${f.date(c.st.to)} · ${f.plural(c.st.txs.length, "platba", "platby", "plateb")} · ${c.res.matched.length} sedí · <span class="dot pokladna"></span>uloženo</p>
           <button class="btn sec small" data-act="upload">${ICON.upload}nahrát nový výpis</button>`
-        : h`<p class="muted">stáhni si z banky výpis za měsíc ve formátu <b>GPC</b> a nahraj ho sem. appka ho porovná s doklady a řekne ti, co chybí. výpis zůstává jen v telefonu.</p>
-          <div class="hrow wrap"><button class="btn small" data-act="upload">${ICON.upload}nahrát výpis (.gpc)</button>
+        : h`<p class="muted">stáhni si z banky výpis za měsíc (<b>GPC</b>, <b>XML</b> nebo <b>CSV</b>) a nahraj ho sem. appka ho porovná s doklady a řekne ti, co chybí. výpis zůstává jen v telefonu.</p>
+          <div class="hrow wrap"><button class="btn small" data-act="upload">${ICON.upload}nahrát výpis</button>
           ${store.mode === "demo" ? `<button class="btn sec small" data-act="demo">zkusit zkušební výpis</button>` : ""}</div>`}
       </section>
 
@@ -170,10 +170,10 @@ export async function viewKontrola(month) {
     if (!b) return;
     const act = b.dataset.act;
     if (act === "upload") {
-      const file = await pickFile(".gpc,.GPC,text/plain,application/octet-stream");
+      const file = await pickFile(".gpc,.GPC,.xml,.XML,.csv,.CSV,.txt,text/plain,text/csv,text/xml,application/xml,application/octet-stream");
       if (!file) return;
-      const st = parseGPC(decodeStatement(await file.arrayBuffer()));
-      if (!st.txs.length) return toast("v souboru nejsou žádné platby. je to opravdu GPC?");
+      const st = parseStatement(decodeStatement(await file.arrayBuffer()), file.name);
+      if (!st.txs.length) return toast("v souboru jsem nenašel žádné platby. zkus výpis v jiném formátu (GPC, XML nebo CSV) a případně mi ho pošli.");
       return openDraft({ ...st, fileName: file.name });
     }
     if (act === "demo") {

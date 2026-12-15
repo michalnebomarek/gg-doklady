@@ -1,6 +1,8 @@
 // Výpis z banky: načtení souboru GPC (formát ABO, který dávají české banky)
 // a porovnání s doklady, příjmy a zápůjčkami. Všechno běží jen v telefonu.
 
+import { norm, parseAmount } from "./logic.js";
+
 /** "141226" (DDMMRR) -> "2026-12-14" */
 function gpcDate(s) {
   if (!/^\d{6}$/.test(s) || s === "000000") return null;
@@ -163,4 +165,198 @@ export function demoGPC(month, doklady, prijmy, zapujcky = []) {
   for (const p of prijmy.filter((x) => x.month === month)) lines.push(line(p.kolik, "2", p.kdy, p.co.toUpperCase().normalize("NFD").replace(/[̀-ͯ]/g, "")));
   for (const z of zapujcky.filter((x) => x.kdy.startsWith(month))) lines.push(line(z.kolik, "2", z.kdy, `VKLAD ${z.who.toUpperCase()}`));
   return lines.join("\r\n");
+}
+
+// ---------- další formáty výpisu: XML (camt.053, Fio) a CSV ----------
+// Všechno se čte jen v telefonu / počítači, nic se nikam neposílá.
+
+
+/** Částka z výpisu: české i anglické zápisy, typografické mínus. */
+function amountOf(s) {
+  const t = String(s ?? "").replace(/[−–]/g, "-").replace(/\s/g, "");
+  const neg = /^-|-$|^\(.*\)$/.test(t.replace(/[^\d,.()\-]/g, ""));
+  const n = parseAmount(t.replace(/-/g, ""));
+  return n == null ? null : neg ? -n : n;
+}
+
+/** Datum z výpisu -> "RRRR-MM-DD" (14.12.2026, 14. 12. 26, 2026-12-14, 14/12/2026, s časem i bez). */
+export function dateOf(s) {
+  const t = String(s ?? "").trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
+  if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  m = /^(\d{1,2})\s*[./]\s*(\d{1,2})\s*[./]\s*(\d{2,4})/.exec(t);
+  if (m) return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = /^(\d{4})(\d{2})(\d{2})$/.exec(t);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return null;
+}
+
+const strip0 = (s) => String(s ?? "").trim().replace(/^0+/, "");
+
+function finish(out) {
+  out.txs = out.txs.filter((t) => t.date && t.amount != null && t.amount !== 0);
+  out.txs.forEach((t, i) => { if (!t.id) t.id = `tx-${t.date}-${i + 1}`; });
+  const dates = out.txs.map((t) => t.date).sort();
+  out.from = out.from || dates[0] || null;
+  out.to = out.to || dates[dates.length - 1] || null;
+  return out;
+}
+
+// --- XML ---
+
+const unxml = (s) => String(s ?? "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&amp;/g, "&").trim();
+/** Všechny bloky <Tag>…</Tag> (s jakýmkoli prefixem jmenného prostoru). */
+function blocks(xml, tag) {
+  const re = new RegExp(`<(?:[\\w-]+:)?${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[\\w-]+:)?${tag}>`, "g");
+  return [...String(xml).matchAll(re)].map((m) => m[1]);
+}
+/** První hodnota cesty "A/B/C" v bloku. */
+function pick(xml, path) {
+  let cur = [xml];
+  for (const tag of path.split("/")) {
+    cur = cur.flatMap((x) => blocks(x, tag));
+    if (!cur.length) return "";
+  }
+  return unxml(cur[0]);
+}
+/** VS/KS/SS z textu typu "/VS123/SS456/KS0308" nebo "VS:123". */
+function symbols(text) {
+  const g = (k) => (new RegExp(`(?:^|[/\\s,;])${k}[:\\s/]*([0-9]{1,10})`, "i").exec(text) || [])[1] || "";
+  return { vs: strip0(g("VS")), ks: strip0(g("KS")), ss: strip0(g("SS")) };
+}
+
+/** ISO 20022 camt.053 / camt.052 (většina českých bank: ČSOB, KB, ČS, Raiffeisen, Moneta…). */
+export function parseCamt(xml) {
+  const out = { account: pick(xml, "Acct/Id/Othr/Id") || pick(xml, "Acct/Id/IBAN"), from: null, to: null, txs: [] };
+  out.from = dateOf(pick(xml, "FrToDt/FrDtTm")) || null;
+  out.to = dateOf(pick(xml, "FrToDt/ToDtTm")) || null;
+  for (const e of blocks(xml, "Ntry")) {
+    const amt = amountOf(pick(e, "Amt"));
+    const debit = pick(e, "CdtDbtInd").toUpperCase() === "DBIT";
+    const refs = [pick(e, "EndToEndId"), pick(e, "Strd/CdtrRefInf/Ref"), pick(e, "Ustrd"), pick(e, "AddtlNtryInf")].join(" ");
+    const sym = symbols(refs);
+    const party = debit ? pick(e, "RltdPties/Cdtr/Nm") || pick(e, "RltdPties/Cdtr/Pty/Nm") : pick(e, "RltdPties/Dbtr/Nm") || pick(e, "RltdPties/Dbtr/Pty/Nm");
+    const acct = debit ? pick(e, "RltdPties/CdtrAcct/Id/Othr/Id") || pick(e, "RltdPties/CdtrAcct/Id/IBAN") : pick(e, "RltdPties/DbtrAcct/Id/Othr/Id") || pick(e, "RltdPties/DbtrAcct/Id/IBAN");
+    const ustrd = blocks(e, "Ustrd").map(unxml).join(" ");
+    const info = pick(e, "AddtlNtryInf") || pick(e, "AddtlTxInf");
+    out.txs.push({
+      id: pick(e, "NtryRef") || pick(e, "AcctSvcrRef") || "",
+      date: dateOf(pick(e, "BookgDt/Dt") || pick(e, "BookgDt/DtTm") || pick(e, "ValDt/Dt")),
+      amount: amt == null ? null : debit ? -Math.abs(amt) : Math.abs(amt),
+      name: party || info || ustrd,
+      vs: sym.vs, ks: sym.ks, ss: sym.ss,
+      counter: acct,
+      note: [ustrd, info].filter((x, i, a) => x && x !== party && a.indexOf(x) === i).join(" "),
+    });
+  }
+  return finish(out);
+}
+
+/** XML výpis z Fio banky (AccountStatement / TransactionList). */
+export function parseFioXml(xml) {
+  const out = { account: pick(xml, "Info/accountId"), from: dateOf(pick(xml, "Info/dateStart")), to: dateOf(pick(xml, "Info/dateEnd")), txs: [] };
+  for (const t of blocks(xml, "Transaction")) {
+    const col = (n) => { const m = new RegExp(`<column_${n}\\b[^>]*>([\\s\\S]*?)</column_${n}>`).exec(t); return m ? unxml(m[1]) : ""; };
+    out.txs.push({
+      id: col(22), date: dateOf(col(0)), amount: amountOf(col(1)),
+      name: col(10) || col(7) || col(8) || col(25), vs: strip0(col(5)), ks: strip0(col(4)), ss: strip0(col(6)),
+      counter: col(2) ? `${col(2)}${col(3) ? "/" + col(3) : ""}` : "",
+      note: [col(16), col(7), col(25)].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i && x !== (col(10) || col(7))).join(" "),
+    });
+  }
+  return finish(out);
+}
+
+// --- CSV ---
+
+/** Rozdělí CSV na řádky a buňky (uvozovky, "" uvnitř, zalomení v uvozovkách). */
+export function splitCsv(text, sep) {
+  const rows = [];
+  let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
+    } else if (c === '"' && cell.trim() === "") { q = true; cell = ""; }
+    else if (c === sep) { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell); rows.push(row); row = []; cell = "";
+    } else cell += c;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows.map((r) => r.map((x) => x.trim()));
+}
+
+// názvy sloupců v CSV různých bank (bez diakritiky, malými písmeny); první shoda vyhrává
+const COLS = {
+  date: ["datum zauctovani", "datum provedeni", "datum transakce", "datum pohybu", "zauctovano", "datum", "booking date", "date", "den"],
+  amount: ["castka v mene uctu", "zauctovana castka", "castka", "objem", "obrat", "amount"],
+  debit: ["debet", "odchozi", "vydaj", "na vrub", "debit"],
+  credit: ["kredit", "prichozi", "prijem", "ve prospech", "credit"],
+  vs: ["variabilni symbol", "var symbol", "vs"],
+  ks: ["konstantni symbol", "konst symbol", "ks"],
+  ss: ["specificky symbol", "spec symbol", "ss"],
+  name: ["nazev protiuctu", "nazev protistrany", "nazev uctu protistrany", "protistrana", "nazev obchodnika", "obchodnik", "misto transakce", "nazev prijemce", "prijemce", "platce", "counterparty", "nazev"],
+  counter: ["protiucet", "cislo protiuctu", "ucet protistrany", "cislo uctu protistrany"],
+  note: ["zprava pro prijemce", "zprava", "popis transakce", "poznamka", "popis", "detail", "message", "identifikace transakce", "uzivatelska identifikace"],
+  id: ["id pohybu", "id transakce", "reference banky", "reference"],
+};
+
+function findCols(head) {
+  const h = head.map((x) => norm(x));
+  const taken = new Set();
+  const out = {};
+  for (const [key, names] of Object.entries(COLS)) {
+    for (const n of names) {
+      const i = h.findIndex((x, j) => !taken.has(j) && (x === n || (n.length > 3 && x.startsWith(n))));
+      if (i >= 0) { out[key] = i; taken.add(i); break; }
+    }
+  }
+  return out;
+}
+
+/** CSV výpis z jakékoli české banky: oddělovač, hlavička i sloupce se poznají samy. */
+export function parseCsvStatement(text) {
+  const lines = text.split(/\r?\n/).slice(0, 40);
+  const sep = [";", ",", "\t", "|"].map((s) => [s, lines.reduce((a, l) => a + l.split(s).length - 1, 0)]).sort((a, b) => b[1] - a[1])[0][0];
+  const rows = splitCsv(text, sep);
+  let hi = -1, cols = null;
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const c = findCols(rows[i]);
+    if (c.date != null && (c.amount != null || c.debit != null || c.credit != null)) { hi = i; cols = c; break; }
+  }
+  const out = { account: "", from: null, to: null, txs: [], format: "csv" };
+  if (hi < 0) return out;
+  // číslo účtu bývá nad hlavičkou ("Číslo účtu: 123/0800")
+  for (const r of rows.slice(0, hi)) { const m = /(\d[\d-]{4,}\/\d{4})/.exec(r.join(" ")); if (m) { out.account = m[1]; break; } }
+  for (const r of rows.slice(hi + 1)) {
+    if (r.every((x) => !x)) continue;
+    const get = (k) => (cols[k] != null ? r[cols[k]] ?? "" : "");
+    let amount = cols.amount != null ? amountOf(get("amount")) : null;
+    if (amount == null) {
+      const d = amountOf(get("debit")), c = amountOf(get("credit"));
+      if (d) amount = -Math.abs(d); else if (c) amount = Math.abs(c);
+    }
+    out.txs.push({
+      id: get("id") ? `${get("id")}` : "",
+      date: dateOf(get("date")), amount,
+      name: get("name") || get("note"), vs: strip0(get("vs")), ks: strip0(get("ks")), ss: strip0(get("ss")),
+      counter: get("counter"), note: get("name") ? get("note") : "",
+    });
+  }
+  return finish(out);
+}
+
+/** Výpis v jakémkoli podporovaném formátu: GPC, XML (camt.053, Fio) nebo CSV. */
+export function parseStatement(text, fileName = "") {
+  const t = String(text).replace(/^﻿/, "");
+  const head = t.slice(0, 2000);
+  if (/^\s*<\?xml|^\s*</.test(head)) {
+    if (/<(?:[\w-]+:)?Ntry[\s>]/.test(t)) return { ...parseCamt(t), format: "xml" };
+    if (/<AccountStatement|<TransactionList/.test(t)) return { ...parseFioXml(t), format: "xml" };
+    return { account: "", from: null, to: null, txs: [], format: "xml" };
+  }
+  if (/^07[45]/m.test(head) || /\.gpc$/i.test(fileName)) return { ...parseGPC(t), format: "gpc" };
+  return parseCsvStatement(t);
 }
