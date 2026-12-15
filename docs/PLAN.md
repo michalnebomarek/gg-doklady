@@ -26,6 +26,12 @@ Každý krok končí verzí, kterou jde vyzkoušet v mobilu na https://michalneb
 - Kategorie a akce v listu `Kategorie`, příjmy v listu `Příjmy`, Vyrovnání a souhrnný list `Přehled` (měsíc × kategorie / akce, příjmy) přepočítávané vzorci, takže společníci i účetní vidí vždy aktuální stav.
 - Vše nejdřív na testovací kopii tabulky s vymyšlenými daty.
 
+## Krok 2b – přechod na ostrou tabulku (další krok)
+- Appka v přehledu ukazuje „kontrola proti master sheetu“. Až všechny měsíce sedí, přepneme na ostrou tabulku.
+- Předtím Michal v Disku udělá kopii ostré tabulky jako zálohu (Soubor → Vytvořit kopii).
+- V appce: Nastavení → jiná tabulka / jiná složka → vybrat ostrou tabulku a složku Účetnictví.
+- Testovací doklady z prosince se do ostré tabulky nepřenášejí.
+
 ## Krok 3 – pohodlí v telefonu
 - Offline fronta: bez signálu doklad počká v telefonu a odešle se sám.
 - Sdílení do appky (v mailu nebo souborech „sdílet → gg doklady“).
@@ -35,6 +41,5 @@ Každý krok končí verzí, kterou jde vyzkoušet v mobilu na https://michalneb
 - Otevřeš fakturu v Gmailu, klikneš na rozšíření, vybereš akci a datum, uložíš. Soubor jde rovnou na Disk a řádek do tabulky, stejnou cestou jako z appky.
 
 ## Otevřené otázky
-- Kdo všechno může platit z pokladny (jména do Vyrovnání)?
 - Vyrovnání: stačí „kolik kdo zaplatil ze svého“ za měsíc, nebo chcete i označit, že je měsíc vyrovnaný?
 - Master sheet: převést ruční součty na automatické podle kategorií a akcí? (až po dohodě)
