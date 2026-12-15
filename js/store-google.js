@@ -176,9 +176,20 @@ export class GoogleStore {
         const { rows, skipped, layout, values } = await this.sheetRows(m.month, true);
         const sum = rows.reduce((a, r) => a + (Number(r.kolik) || 0), 0);
         const tv = layout && layout.total ? Number((values[layout.totalRow] || [])[layout.cols.kolik]) : NaN;
+        // vzorec Celkem (jen jeho tvar, ne data) a řádky dokladů, které do něj nepatří
+        let formula = "", outside = [];
+        if (layout && layout.total) {
+          const col = String.fromCharCode(65 + layout.cols.kolik);
+          formula = String((await G.getFormulas(this.sid, G.rng(m.title, `${col}${layout.totalRow + 1}`)))[0]?.[0] ?? "");
+          const ranges = [...formula.matchAll(new RegExp(`${col}(\\d+)\\s*:\\s*${col}(\\d+)`, "gi"))].map((x) => [Number(x[1]), Number(x[2])]);
+          if (/^=\s*SUM\(/i.test(formula) && ranges.length) {
+            outside = rows.filter((r) => !ranges.some(([a, b]) => r.row + 1 >= a && r.row + 1 <= b)).map((r) => r.row + 1);
+          }
+        }
         out.push({ title: m.title, month: m.month, rows: rows.length, ok: !!layout, sum, celkem: Number.isFinite(tv) ? tv : null,
           skipped: skipped.length, skippedSum: skipped.reduce((a, r) => a + r.kolik, 0),
-          head: layout ? (values[layout.headerRow] || []).map((v) => String(v).trim()).filter(Boolean).join(" · ") : "", std: layout?.std });
+          head: layout ? (values[layout.headerRow] || []).map((v) => String(v).trim()).filter(Boolean).join(" · ") : "", std: layout?.std,
+          hasNum: layout?.hasNum, formula: formula.startsWith("=") ? formula : "", outside });
       } catch (e) {
         out.push({ title: m.title, month: m.month, rows: 0, ok: false, err: e.message });
       }

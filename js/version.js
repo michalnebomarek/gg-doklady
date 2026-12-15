@@ -1,1 +1,1 @@
-window.GG_VERSION = "0.5.6";
+window.GG_VERSION = "0.5.7";

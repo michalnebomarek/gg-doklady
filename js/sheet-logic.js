@@ -29,6 +29,7 @@ export function findLayout(values) {
   const cols = { ...STD_COLS };
   const numCol = head.findIndex((v) => NUM_HEAD.includes(v));
   cols.num = numCol >= 0 ? numCol : 0;
+  const hasNum = numCol >= 0;
   for (const [k, names] of Object.entries(HEADS)) {
     const i = head.findIndex((v) => names.includes(v));
     if (i >= 0) cols[k] = i;
@@ -38,7 +39,7 @@ export function findLayout(values) {
     if ((values[i] || []).slice(0, 6).some((v) => low(v).startsWith("celkem"))) { totalRow = i; break; }
   }
   const std = Object.entries(STD_COLS).every(([k, v]) => ["pozn", "kategorie", "akce"].includes(k) || cols[k] === v);
-  return { headerRow, totalRow: totalRow < 0 ? values.length : totalRow, total: totalRow >= 0, cols, std };
+  return { headerRow, totalRow: totalRow < 0 ? values.length : totalRow, total: totalRow >= 0, cols, std: std && hasNum, hasNum };
 }
 
 /** Datum z buňky: sériové číslo Sheets, ISO nebo česky zapsané. Vrací "RRRR-MM-DD" nebo null. */
@@ -75,9 +76,16 @@ export function scanMonthRows(values, layout, month) {
   const c = layout.cols || STD_COLS;
   const out = [];
   const skipped = [];
+  let seq = 0;
   for (let i = layout.headerRow + 1; i < layout.totalRow; i++) {
     const r = values[i] || [];
-    const n = num(r[c.num]);
+    let n = num(r[c.num]);
+    // starší list bez sloupce s číslem dokladu: doklad je každý řádek s popisem a částkou, číslo podle pořadí
+    if (layout.hasNum === false) {
+      const k = num(r[c.kolik]);
+      if (!String(r[c.co] ?? "").trim() || !Number.isFinite(k) || k === 0) continue;
+      n = ++seq;
+    }
     if (!Number.isInteger(n) || n < 1) {
       const k = num(r[c.kolik]);
       if (Number.isFinite(k) && k !== 0 && String(r[c.kolik] ?? "").trim() !== "") skipped.push({ row: i, kolik: k, co: String(r[c.co] ?? "").trim() });
@@ -100,6 +108,7 @@ export function scanMonthRows(values, layout, month) {
       kategorie: String(r[c.kategorie] ?? "").trim() || null,
       akce: String(r[c.akce] ?? "").trim() || null,
       row: i,
+      ...(layout.hasNum === false ? { bezCisla: true } : {}),
     });
   }
   return { rows: out, skipped };

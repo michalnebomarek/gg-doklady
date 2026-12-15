@@ -101,11 +101,16 @@ export async function handleGoogleClick(e, rerender) {
       const kc = (n) => n.toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " Kč";
       const lines = d.months.map((m) => {
         if (!m.ok) return `<div><span>${esc(m.title)}</span><b>${esc(m.err || "nenašla hlavičku (fa / Co / Kolik)")}</b></div>`;
-        const diff = m.celkem !== null && Math.abs(m.celkem - m.sum) > 0.5;
+        const d0 = m.celkem !== null ? m.celkem - m.sum : 0;
+        const byLoans = m.skipped && Math.abs(d0 - m.skippedSum) < 0.5; // Celkem v tabulce počítá i řádky bez čísla
+        const diff = m.celkem !== null && Math.abs(d0) > 0.5 && !byLoans;
         const extra = [
           m.celkem !== null ? `v tabulce Celkem ${kc(m.celkem)}` : "bez řádku Celkem",
-          m.skipped ? `${m.skipped} řádků bez čísla (${kc(m.skippedSum)}) nepočítám` : "",
-          m.std ? "" : `sloupce: ${esc(m.head)}`,
+          m.skipped ? `${m.skipped} řádků bez čísla (${kc(m.skippedSum)}) nepočítám${byLoans ? ", tabulka je v Celkem má, proto rozdíl" : ""}` : "",
+          m.hasNum === false ? "list nemá čísla dokladů, beru každý řádek s částkou" : "",
+          m.outside.length ? `Celkem v tabulce nepočítá řádky ${m.outside.join(", ")}` : "",
+          diff && m.formula ? `vzorec Celkem: ${esc(m.formula)}` : "",
+          m.std || m.hasNum === false ? "" : `sloupce: ${esc(m.head)}`,
         ].filter(Boolean).join(" · ");
         return `<div><span>${esc(m.title)}</span><b>${m.rows} dokladů · ${kc(m.sum)}${diff ? ` <span class="dot pend"></span>` : ""}<br><small class="muted">${extra}</small></b></div>`;
       }).join("");

@@ -58,3 +58,20 @@ test("starší list: jiné pořadí sloupců, částky jako text, bez Celkem", (
   assert.equal(rows[1].kdy, "2026-08-05");
   assert.equal(skipped.length, 1);
 });
+
+test("starší list úplně bez čísel dokladů", () => {
+  const v = [
+    ["", "Co", "Kolik", "Kdo", "Kdy"],
+    ["", "Benzín", 100, "karta", "3. 4. 2026"],
+    ["", "", "", "", ""],
+    ["x", "Hotel", "2 000", "pokladna (Martin)", "5.4."],
+    ["", "Celkem", 2100, "", ""],
+  ];
+  const l = S.findLayout(v);
+  assert.equal(l.hasNum, false);
+  assert.equal(l.std, false);
+  const { rows, skipped } = S.scanMonthRows(v, l, "2026-04");
+  assert.deepEqual(rows.map((r) => [r.num, r.kolik, r.uhrada]), [[1, 100, "karta"], [2, 2000, "pokladna"]]);
+  assert.equal(rows[1].platil, "Martin");
+  assert.equal(skipped.length, 0);
+});
