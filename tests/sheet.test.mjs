@@ -14,7 +14,9 @@ const values = [
 
 test("rozložení listu a řádky", () => {
   const l = S.findLayout(values);
-  assert.deepEqual(l, { headerRow: 1, totalRow: 6 });
+  assert.equal(l.headerRow, 1);
+  assert.equal(l.totalRow, 6);
+  assert.equal(l.std, true);
   const rows = S.parseMonthRows(values, l, "2026-11");
   assert.equal(rows.length, 2);
   assert.equal(rows[0].kdy, "2026-11-01");
@@ -35,4 +37,24 @@ test("oprava součtu Celkem", () => {
   assert.equal(S.fixSumFormula("=SUM(C3:C12)", 10), "=SUM(C3:C12)");
   assert.equal(S.fixSumFormula("=C3+C4+C5", 6), null);
   assert.equal(S.fixSumFormula("=SUM(C3:C7)", 10), null);
+});
+
+test("starší list: jiné pořadí sloupců, částky jako text, bez Celkem", () => {
+  const v = [
+    ["č.", "Datum", "Popis", "Částka", "Kdo"],
+    [1, "3. 8. 2026", "Benzín", "1 234,50 Kč", "hotově"],
+    ["2", "5.8.", "Fakturace", 500, "karta"],
+    ["", "", "Zápůjčka", -1000, ""],
+  ];
+  const l = S.findLayout(v);
+  assert.equal(l.total, false);
+  assert.equal(l.std, false);
+  const { rows, skipped } = S.scanMonthRows(v, l, "2026-08");
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].kolik, 1234.5);
+  assert.equal(rows[0].co, "Benzín");
+  assert.equal(rows[0].kdy, "2026-08-03");
+  assert.equal(rows[0].uhrada, "pokladna");
+  assert.equal(rows[1].kdy, "2026-08-05");
+  assert.equal(skipped.length, 1);
 });

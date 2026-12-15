@@ -3,17 +3,42 @@
 
 const low = (v) => String(v ?? "").trim().toLowerCase();
 
-/** Najde řádek s hlavičkou (A = "fa") a řádek "Celkem". Indexy od 0. */
+const NUM_HEAD = ["fa", "fa.", "č", "č.", "číslo", "faktura"];
+const HEADS = {
+  co: ["co", "popis", "položka"],
+  kolik: ["kolik", "částka", "cena", "kč", "czk", "suma"],
+  eur: ["eur", "€"],
+  kdo: ["kdo", "platba", "úhrada", "jak"],
+  kdy: ["kdy", "datum"],
+  pozn: ["poznámka", "pozn", "pozn.", "poznamka"],
+  kategorie: ["kategorie", "kat", "kat."],
+  akce: ["akce", "projekt"],
+};
+export const STD_COLS = { num: 0, co: 1, kolik: 2, eur: 3, kdo: 4, kdy: 5, pozn: 6, kategorie: 7, akce: 8 };
+
+/**
+ * Najde řádek s hlavičkou a řádek "Celkem" (indexy od 0) a sloupce podle názvů v hlavičce.
+ * total = false, když list "Celkem" nemá (pak se čte do konce). std = sloupce jsou v obvyklém pořadí
+ * (jen do takového listu appka zapisuje).
+ */
 export function findLayout(values) {
-  let headerRow = values.findIndex((r) => ["fa", "fa.", "č", "č.", "číslo"].includes(low(r?.[0])));
-  if (headerRow < 0) headerRow = values.findIndex((r) => low(r?.[1]) === "co" && low(r?.[2]) === "kolik");
+  let headerRow = values.findIndex((r) => NUM_HEAD.includes(low(r?.[0])));
+  if (headerRow < 0) headerRow = values.findIndex((r) => (r || []).some((v) => HEADS.co.includes(low(v))) && (r || []).some((v) => HEADS.kolik.includes(low(v))));
   if (headerRow < 0) return null;
+  const head = (values[headerRow] || []).map(low);
+  const cols = { ...STD_COLS };
+  const numCol = head.findIndex((v) => NUM_HEAD.includes(v));
+  cols.num = numCol >= 0 ? numCol : 0;
+  for (const [k, names] of Object.entries(HEADS)) {
+    const i = head.findIndex((v) => names.includes(v));
+    if (i >= 0) cols[k] = i;
+  }
   let totalRow = -1;
   for (let i = headerRow + 1; i < values.length; i++) {
-    if ([0, 1, 2, 3].some((c) => low(values[i]?.[c]).startsWith("celkem"))) { totalRow = i; break; }
+    if ((values[i] || []).slice(0, 6).some((v) => low(v).startsWith("celkem"))) { totalRow = i; break; }
   }
-  if (totalRow < 0) return null;
-  return { headerRow, totalRow };
+  const std = Object.entries(STD_COLS).every(([k, v]) => ["pozn", "kategorie", "akce"].includes(k) || cols[k] === v);
+  return { headerRow, totalRow: totalRow < 0 ? values.length : totalRow, total: totalRow >= 0, cols, std };
 }
 
 /** Datum z buňky: sériové číslo Sheets, ISO nebo česky zapsané. Vrací "RRRR-MM-DD" nebo null. */
@@ -33,34 +58,51 @@ export function cellDate(v, month) {
   return null;
 }
 
-const num = (v) => (typeof v === "number" ? v : Number(String(v ?? "").replace(/\s/g, "").replace(",", ".")));
+// čísla i jako text: "1 234,50 Kč", "1234.5", "-50 000"
+const num = (v) => {
+  if (typeof v === "number") return v;
+  const t = String(v ?? "").replace(/[\s\u00A0]/g, "").replace(/(kč|czk|€|eur)$/i, "").replace(",", ".");
+  return t === "" ? NaN : Number(t);
+};
 
-/** Řádky dokladů z měsíčního listu (jen řádky s číslem ve sloupci A). */
+/** Řádky dokladů z měsíčního listu (jen řádky s číslem dokladu). Nic nezapisuje. */
 export function parseMonthRows(values, layout, month) {
+  return scanMonthRows(values, layout, month).rows;
+}
+
+/** Totéž, navíc spočítá řádky bez čísla (ruční "+" řádky apod.) – pro kontrolu. */
+export function scanMonthRows(values, layout, month) {
+  const c = layout.cols || STD_COLS;
   const out = [];
+  const skipped = [];
   for (let i = layout.headerRow + 1; i < layout.totalRow; i++) {
     const r = values[i] || [];
-    const n = num(r[0]);
-    if (!Number.isInteger(n) || n < 1) continue; // prázdné řádky a ruční "+" řádky
-    const kdo = low(r[4]);
-    const pokl = kdo.startsWith("pokladna");
-    const platil = pokl ? (/\(([^)]+)\)/.exec(String(r[4]))?.[1] || null) : null;
-    const eur = num(r[3]);
+    const n = num(r[c.num]);
+    if (!Number.isInteger(n) || n < 1) {
+      const k = num(r[c.kolik]);
+      if (Number.isFinite(k) && k !== 0 && String(r[c.kolik] ?? "").trim() !== "") skipped.push({ row: i, kolik: k, co: String(r[c.co] ?? "").trim() });
+      continue;
+    }
+    const kdoRaw = String(r[c.kdo] ?? "");
+    const kdo = low(kdoRaw);
+    const pokl = kdo.startsWith("pokladna") || kdo.startsWith("hotov");
+    const platil = pokl ? (/\(([^)]+)\)/.exec(kdoRaw)?.[1] || null) : null;
+    const eur = num(r[c.eur]);
     out.push({
       num: n,
-      co: String(r[1] ?? "").trim(),
-      kolik: num(r[2]) || 0,
+      co: String(r[c.co] ?? "").trim(),
+      kolik: num(r[c.kolik]) || 0,
       eur: Number.isFinite(eur) && eur > 0 ? eur : null,
       uhrada: pokl ? "pokladna" : "karta",
       platil,
-      kdy: cellDate(r[5], month) || `${month}-01`,
-      pozn: String(r[6] ?? "").trim(),
-      kategorie: String(r[7] ?? "").trim() || null,
-      akce: String(r[8] ?? "").trim() || null,
+      kdy: cellDate(r[c.kdy], month) || `${month}-01`,
+      pozn: String(r[c.pozn] ?? "").trim(),
+      kategorie: String(r[c.kategorie] ?? "").trim() || null,
+      akce: String(r[c.akce] ?? "").trim() || null,
       row: i,
     });
   }
-  return out;
+  return { rows: out, skipped };
 }
 
 export const fstr = (s) => `"${String(s).replace(/"/g, '""')}"`;

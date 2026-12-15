@@ -12,7 +12,7 @@ import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
 import { learn, monthOf, nextNumber } from "./logic.js";
-import { cellDate, findLayout, fixSumFormula, fstr, nextFromRows, parseMonthRows, rowValues } from "./sheet-logic.js";
+import { cellDate, findLayout, fstr, nextFromRows, rowValues, scanMonthRows } from "./sheet-logic.js";
 
 const LOG = "_appka";
 const MONTHS = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
@@ -60,11 +60,27 @@ export class GoogleStore {
     return this;
   }
 
+  /** Skutečný název listu appky (když v tabulce už je cizí list se stejným jménem, appka má svůj „… (appka)“). */
+  N(t) {
+    return this.names?.[t] || t;
+  }
+
   async ensureAppSheets() {
-    const missing = Object.keys(APP_SHEETS).filter((t) => !this.sheets.has(t));
+    // Cizí list se stejným jménem nikdy nepoužijeme (nepřepisujeme ho ani do něj nepřidáváme).
+    this.names = {};
+    const all = [...Object.keys(APP_SHEETS), "Přehled"];
+    const present = all.filter((t) => this.sheets.has(t));
+    const heads = await G.batchGet(this.sid, present.map((t) => G.rng(t, "A1:I1")), "FORMATTED_VALUE");
+    present.forEach((t, i) => {
+      const got = (heads[i][0] || []).map((v) => String(v).trim());
+      const want = t === "Přehled" ? ["náklady podle kategorií"] : APP_SHEETS[t][0];
+      const mine = want.every((w, j) => !w || got[j] === w);
+      if (!mine) this.names[t] = `${t} (appka)`;
+    });
+    const missing = Object.keys(APP_SHEETS).filter((t) => !this.sheets.has(this.N(t)));
     if (!missing.length) return;
     const res = await G.batchUpdate(this.sid, missing.map((title) => ({
-      addSheet: { properties: { title, hidden: title === LOG } },
+      addSheet: { properties: { title: this.N(title), hidden: title === LOG } },
     })));
     for (const r of res.replies) this.sheets.set(r.addSheet.properties.title, r.addSheet.properties);
     for (const t of missing) {
@@ -72,7 +88,7 @@ export class GoogleStore {
       if (t === "Kategorie") rows.push(...DEFAULT_CATEGORIES.map((c) => [c.name, c.keywords.join(", ")]));
       if (t === "Akce") rows.push(...DEFAULT_AKCE.map((a) => [a.name, a.keywords.join(", ")]));
       if (t === "Pokladna") rows[1] = ["", "", "", "", "", "", "", `=QUERY(A2:F${this.S}"select E, sum(D) where E is not null group by E label E '', sum(D) ''"${this.S}0)`];
-      await G.updateValues(this.sid, G.rng(t, "A1"), rows);
+      await G.updateValues(this.sid, G.rng(this.N(t), "A1"), rows);
     }
   }
 
@@ -128,7 +144,7 @@ export class GoogleStore {
   }
 
   async loadLists() {
-    const [cats, akce] = await G.batchGet(this.sid, [G.rng("Kategorie", "A2:B"), G.rng("Akce", "A2:B")], "FORMATTED_VALUE");
+    const [cats, akce] = await G.batchGet(this.sid, [G.rng(this.N("Kategorie"), "A2:B"), G.rng(this.N("Akce"), "A2:B")], "FORMATTED_VALUE");
     const split = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean);
     this.cats = cats.filter((r) => r[0]).map((r) => ({ name: String(r[0]).trim(), keywords: split(r[1]), learned: [] }));
     this.akceList = akce.filter((r) => r[0]).map((r) => ({ name: String(r[0]).trim(), keywords: split(r[1]), learned: [] }));
@@ -157,13 +173,17 @@ export class GoogleStore {
     const out = [];
     for (const m of months) {
       try {
-        const { rows, layout } = await this.sheetRows(m.month, true);
-        out.push({ title: m.title, month: m.month, rows: rows.length, ok: !!layout });
+        const { rows, skipped, layout, values } = await this.sheetRows(m.month, true);
+        const sum = rows.reduce((a, r) => a + (Number(r.kolik) || 0), 0);
+        const tv = layout && layout.total ? Number((values[layout.totalRow] || [])[layout.cols.kolik]) : NaN;
+        out.push({ title: m.title, month: m.month, rows: rows.length, ok: !!layout, sum, celkem: Number.isFinite(tv) ? tv : null,
+          skipped: skipped.length, skippedSum: skipped.reduce((a, r) => a + r.kolik, 0),
+          head: layout ? (values[layout.headerRow] || []).map((v) => String(v).trim()).filter(Boolean).join(" · ") : "", std: layout?.std });
       } catch (e) {
         out.push({ title: m.title, month: m.month, rows: 0, ok: false, err: e.message });
       }
     }
-    const other = all.filter((t) => !months.some((m) => m.title === t) && !(t in APP_SHEETS));
+    const other = all.filter((t) => !months.some((m) => m.title === t) && !(t in APP_SHEETS && !this.names[t]) && !Object.values(this.names).includes(t));
     return { months: out, other };
   }
 
@@ -207,7 +227,7 @@ export class GoogleStore {
     this.sheets.set(title, props);
     const values = await G.getValues(this.sid, G.rng(title, "A1:I"));
     const layout = findLayout(values);
-    if (layout) {
+    if (layout && layout.total) {
       const requests = [];
       if (layout.totalRow - layout.headerRow > 1) {
         requests.push({ deleteDimension: { range: { sheetId: props.sheetId, dimension: "ROWS", startIndex: layout.headerRow + 1, endIndex: layout.totalRow } } });
@@ -216,9 +236,8 @@ export class GoogleStore {
       const totalRow1 = layout.headerRow + 2; // Celkem je teď hned pod hlavičkou
       const folders = await this.ensureMonthFolders(month);
       const totalVals = (await G.getFormulas(this.sid, G.rng(title, `A${totalRow1}:I${totalRow1}`)))[0] || [];
-      const sumCol = totalVals.findIndex((v) => /^=\s*SUM/i.test(String(v)));
-      const col = String.fromCharCode(65 + (sumCol >= 0 ? sumCol : 2));
-      await G.updateValues(this.sid, G.rng(title, `${col}${totalRow1}`), [[`=SUM(C${layout.headerRow + 1}:C${layout.headerRow + 1})`]]);
+      // nový list: součet zatím prázdný (C hlavičky je text), první doklad ho rozšíří
+      await G.updateValues(this.sid, G.rng(title, `C${totalRow1}`), [[`=SUM(C${layout.headerRow + 1}:C${layout.headerRow + 1})`]]);
       const linkCol = totalVals.findIndex((v) => /link|HYPERLINK/i.test(String(v)));
       if (linkCol >= 0) {
         const c = String.fromCharCode(65 + linkCol);
@@ -237,8 +256,8 @@ export class GoogleStore {
     if (c && !fresh && Date.now() - c.at < 60_000) return c;
     const values = await G.getValues(this.sid, G.rng(title, "A1:I"));
     const layout = findLayout(values);
-    const rows = layout ? parseMonthRows(values, layout, month) : [];
-    const out = { title, rows, layout, values, at: Date.now() };
+    const { rows, skipped } = layout ? scanMonthRows(values, layout, month) : { rows: [], skipped: [] };
+    const out = { title, rows, skipped, layout, values, at: Date.now() };
     this.monthCache.set(month, out);
     return out;
   }
@@ -305,7 +324,7 @@ export class GoogleStore {
     const full = { ...rec, files, month, id };
     await this.writeRow(month, full);
     if (rec.uhrada === "pokladna") {
-      await G.appendValues(this.sid, G.rng("Pokladna", "A:F"), [[monthLabel(month), rec.num, rec.co, rec.kolik, rec.platil || "", rec.kdy]]);
+      await G.appendValues(this.sid, G.rng(this.N("Pokladna"), "A:F"), [[monthLabel(month), rec.num, rec.co, rec.kolik, rec.platil || "", rec.kdy]]);
     }
     await this.log("doklad", id, stripThumbs(full));
     return full;
@@ -314,21 +333,33 @@ export class GoogleStore {
   async writeRow(month, d) {
     const title = await this.ensureMonthSheet(month);
     const { layout, rows } = await this.sheetRows(month, true);
-    if (!layout) throw new Error(`v listu „${title}“ jsem nenašel hlavičku „fa“ nebo řádek „Celkem“`);
+    if (!layout || !layout.total) throw new Error(`v listu „${title}“ jsem nenašel hlavičku „fa“ nebo řádek „Celkem“. nic jsem nezapsal.`);
+    if (!layout.std) throw new Error(`list „${title}“ má sloupce v jiném pořadí než fa, Co, Kolik, EUR, Kdo, Kdy. nic jsem nezapsal, ať nic nerozbiju.`);
     if (rows.some((r) => r.num === Number(d.num))) this.warnings.push(`číslo ${d.num} už v listu „${title}“ je, řádek jsem přesto přidal`);
     const props = this.sheets.get(title);
     const at = layout.totalRow; // 0-based: nový řádek bude tam, kde je teď Celkem
-    await G.batchUpdate(this.sid, [{ insertDimension: { range: { sheetId: props.sheetId, dimension: "ROWS", startIndex: at, endIndex: at + 1 }, inheritFromBefore: true } }]);
     const row1 = at + 1;
+    const totalRow1 = row1 + 1; // Celkem bude o řádek níž
+    // přečti součet předem: po vložení řádku ho opravíme jen když je to prostý SUM ve sloupci C
+    const before = (await G.getFormulas(this.sid, G.rng(title, `C${at + 1}`)))[0]?.[0];
+    await G.batchUpdate(this.sid, [
+      { insertDimension: { range: { sheetId: props.sheetId, dimension: "ROWS", startIndex: at, endIndex: at + 1 }, inheritFromBefore: true } },
+      // nový řádek: bílý, obyčejné písmo, částky a datum čitelně
+      { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 0, endColumnIndex: 9 },
+        cell: { userEnteredFormat: { backgroundColor: { red: 1, green: 1, blue: 1 }, textFormat: { bold: false, italic: false, foregroundColor: { red: 0.13, green: 0.13, blue: 0.13 } } } },
+        fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.italic,userEnteredFormat.textFormat.foregroundColor" } },
+      { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 2, endColumnIndex: 4 },
+        cell: { userEnteredFormat: { numberFormat: { type: "NUMBER", pattern: "#,##0.00" } } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 5, endColumnIndex: 6 },
+        cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "d. m. yyyy" } } }, fields: "userEnteredFormat.numberFormat" } },
+    ]);
     await G.updateValues(this.sid, G.rng(title, `A${row1}:I${row1}`), [rowValues(d, d.files?.[0]?.url, this.S)]);
-    // součet Celkem (teď o řádek níž)
-    const totalRow1 = row1 + 1;
-    const formulas = (await G.getFormulas(this.sid, G.rng(title, `A${totalRow1}:I${totalRow1}`)))[0] || [];
-    const col = formulas.findIndex((v) => /^=/.test(String(v)) && /C\d/i.test(String(v)));
-    if (col >= 0) {
-      const fixed = fixSumFormula(formulas[col], row1);
-      if (fixed && fixed !== formulas[col]) await G.updateValues(this.sid, G.rng(title, `${String.fromCharCode(65 + col)}${totalRow1}`), [[fixed]]);
-      if (!fixed) this.warnings.push(`součet „Celkem“ v listu „${title}“ není obyčejný SUM, nový řádek do něj možná nepočítá. zkontroluj ho prosím.`);
+    // součet Celkem: prostý SUM ve sloupci C přepíšeme tak, aby bral všechny řádky dokladů
+    const simple = /^=\s*SUM\(\s*(C\d+\s*:\s*C\d+|#REF!)\s*\)\s*$/i;
+    if (simple.test(String(before || ""))) {
+      await G.updateValues(this.sid, G.rng(title, `C${totalRow1}`), [[`=SUM(C${layout.headerRow + 2}:C${row1})`]]);
+    } else if (before !== undefined && before !== "") {
+      this.warnings.push(`součet „Celkem“ v listu „${title}“ není obyčejný SUM, nový řádek do něj možná nepočítá. zkontroluj ho prosím.`);
     }
     this.monthCache.delete(month);
   }
@@ -382,7 +413,7 @@ export class GoogleStore {
     }
     const id = `gp-${Date.now()}`;
     const full = { ...rec, files, month, num, id };
-    await G.appendValues(this.sid, G.rng("Příjmy", "A:G"), [[monthLabel(month), rec.co, rec.kolik, rec.kdy, rec.akce || "", rec.pozn || "", files[0] ? this.link(files[0].url, files[0].name) : ""]]);
+    await G.appendValues(this.sid, G.rng(this.N("Příjmy"), "A:G"), [[monthLabel(month), rec.co, rec.kolik, rec.kdy, rec.akce || "", rec.pozn || "", files[0] ? this.link(files[0].url, files[0].name) : ""]]);
     await this.log("prijem", id, full);
     return full;
   }
@@ -392,7 +423,7 @@ export class GoogleStore {
     const num = this.db.zapujcky.filter((x) => monthOf(x.kdy) === month).length + 1;
     const id = `gz-${Date.now()}`;
     const rec = { ...z, id, month, num, splatky: [], files: [] };
-    await G.appendValues(this.sid, G.rng("Zápůjčky", "A:F"), [["zápůjčka", z.who, z.kolik, z.kdy, z.pozn || "", ""]]);
+    await G.appendValues(this.sid, G.rng(this.N("Zápůjčky"), "A:F"), [["zápůjčka", z.who, z.kolik, z.kdy, z.pozn || "", ""]]);
     await this.log("zapujcka", id, rec);
     return rec;
   }
@@ -401,7 +432,7 @@ export class GoogleStore {
     const z = this.db.zapujcky.find((x) => x.id === id);
     if (!z) throw new Error("zápůjčka nenalezena");
     const splatky = [...(z.splatky || []), { ...s, id: `s-${Date.now()}` }];
-    await G.appendValues(this.sid, G.rng("Zápůjčky", "A:F"), [["vrácení", z.who, -Number(s.kolik), s.kdy, "", ""]]);
+    await G.appendValues(this.sid, G.rng(this.N("Zápůjčky"), "A:F"), [["vrácení", z.who, -Number(s.kolik), s.kdy, "", ""]]);
     await this.log("zapujcka", id, { splatky });
     return this.db.zapujcky.find((x) => x.id === id);
   }
@@ -411,7 +442,7 @@ export class GoogleStore {
     const folder = await G.ensureFolder("Zápůjčky", this.cfg.rootFolderId);
     const up = await G.uploadFile(file.blob, file.name, folder.id);
     const files = [...(z.files || []), { name: up.name, mime: file.mime, id: up.id, url: up.webViewLink }];
-    await G.appendValues(this.sid, G.rng("Zápůjčky", "A:F"), [["smlouva", z.who, "", z.kdy, `k zápůjčce z ${z.kdy}`, this.link(up.webViewLink, up.name)]]);
+    await G.appendValues(this.sid, G.rng(this.N("Zápůjčky"), "A:F"), [["smlouva", z.who, "", z.kdy, `k zápůjčce z ${z.kdy}`, this.link(up.webViewLink, up.name)]]);
     await this.log("zapujcka", id, { files });
     return this.db.zapujcky.find((x) => x.id === id);
   }
@@ -428,13 +459,13 @@ export class GoogleStore {
 
   async markProplaceno(month, who, kolik) {
     const kdy = new Date().toISOString().slice(0, 10);
-    await G.appendValues(this.sid, G.rng("Pokladna", "A:F"), [[monthLabel(month), "", "proplaceno", -Number(kolik), who, kdy]]);
+    await G.appendValues(this.sid, G.rng(this.N("Pokladna"), "A:F"), [[monthLabel(month), "", "proplaceno", -Number(kolik), who, kdy]]);
     await this.log("proplaceno", `${month}|${who}`, { month, who, kolik, kdy });
   }
 
   async unmarkProplaceno(month, who) {
     const p = this.db.proplaceno.find((x) => x.month === month && x.who === who);
-    if (p) await G.appendValues(this.sid, G.rng("Pokladna", "A:F"), [[monthLabel(month), "", "proplacení zrušeno", Number(p.kolik), who, new Date().toISOString().slice(0, 10)]]);
+    if (p) await G.appendValues(this.sid, G.rng(this.N("Pokladna"), "A:F"), [[monthLabel(month), "", "proplacení zrušeno", Number(p.kolik), who, new Date().toISOString().slice(0, 10)]]);
     await this.log("neproplaceno", `${month}|${who}`, { month, who });
   }
 
@@ -452,7 +483,7 @@ export class GoogleStore {
     if (!n) return null;
     const found = this.cats.find((c) => c.name.toLowerCase() === n.toLowerCase());
     if (found) return found.name;
-    await G.appendValues(this.sid, G.rng("Kategorie", "A:B"), [[n, ""]]);
+    await G.appendValues(this.sid, G.rng(this.N("Kategorie"), "A:B"), [[n, ""]]);
     this.cats.push({ name: n, keywords: [], learned: [] });
     await this.rebuildPrehled();
     return n;
@@ -463,7 +494,7 @@ export class GoogleStore {
     if (!n) return null;
     const found = this.akceList.find((c) => c.name.toLowerCase() === n.toLowerCase());
     if (found) return found.name;
-    await G.appendValues(this.sid, G.rng("Akce", "A:B"), [[n, n.toLowerCase()]]);
+    await G.appendValues(this.sid, G.rng(this.N("Akce"), "A:B"), [[n, n.toLowerCase()]]);
     this.akceList.push({ name: n, keywords: [n.toLowerCase()], learned: [] });
     await this.rebuildPrehled();
     return n;
@@ -483,9 +514,10 @@ export class GoogleStore {
   async rebuildPrehled() {
     const months = this.monthSheets();
     if (!months.length) return;
-    if (!this.sheets.has("Přehled")) {
-      const res = await G.batchUpdate(this.sid, [{ addSheet: { properties: { title: "Přehled", index: 1 } } }]);
-      this.sheets.set("Přehled", res.replies[0].addSheet.properties);
+    const PR = this.N("Přehled");
+    if (!this.sheets.has(PR)) {
+      const res = await G.batchUpdate(this.sid, [{ addSheet: { properties: { title: PR, index: 1 } } }]);
+      this.sheets.set(PR, res.replies[0].addSheet.properties);
     }
     const ref = (t) => `'${t.replace(/'/g, "''")}'`;
     const S = this.S;
@@ -509,10 +541,10 @@ export class GoogleStore {
     }
     rows.push([]);
     const rp = rows.length + 1;
-    rows.push(["příjmy", ...months.map((m) => `=SUMIF('Příjmy'!A:A${S}"${monthLabel(m.month)}"${S}'Příjmy'!C:C)`), `=SUM(B${rp}:${lastCol}${rp})`]);
+    rows.push(["příjmy", ...months.map((m) => `=SUMIF(${ref(this.N("Příjmy"))}!A:A${S}"${monthLabel(m.month)}"${S}${ref(this.N("Příjmy"))}!C:C)`), `=SUM(B${rp}:${lastCol}${rp})`]);
     rows.push([]);
     rows.push(["tenhle list generuje appka gg doklady. ruční úpravy se při dalším měsíci přepíšou."]);
-    await G.updateValues(this.sid, G.rng("Přehled", "A1"), rows);
+    await G.updateValues(this.sid, G.rng(this.N("Přehled"), "A1"), rows);
   }
 }
 

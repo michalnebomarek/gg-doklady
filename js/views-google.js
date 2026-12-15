@@ -91,7 +91,17 @@ export async function handleGoogleClick(e, rerender) {
       msg("čtu tabulku…", "warn");
       const d = await store.diagnose();
       const el = document.getElementById("g-msg");
-      const lines = d.months.map((m) => `<div><span>${esc(m.title)}</span><b>${m.ok ? `${m.rows} řádků` : esc(m.err || "nenašla hlavičku (fa) nebo řádek Celkem")}</b></div>`).join("");
+      const kc = (n) => n.toLocaleString("cs-CZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " Kč";
+      const lines = d.months.map((m) => {
+        if (!m.ok) return `<div><span>${esc(m.title)}</span><b>${esc(m.err || "nenašla hlavičku (fa / Co / Kolik)")}</b></div>`;
+        const diff = m.celkem !== null && Math.abs(m.celkem - m.sum) > 0.5;
+        const extra = [
+          m.celkem !== null ? `v tabulce Celkem ${kc(m.celkem)}` : "bez řádku Celkem",
+          m.skipped ? `${m.skipped} řádků bez čísla (${kc(m.skippedSum)}) nepočítám` : "",
+          m.std ? "" : `sloupce: ${esc(m.head)}`,
+        ].filter(Boolean).join(" · ");
+        return `<div><span>${esc(m.title)}</span><b>${m.rows} dokladů · ${kc(m.sum)}${diff ? ` <span class="dot pend"></span>` : ""}<br><small class="muted">${extra}</small></b></div>`;
+      }).join("");
       el.innerHTML = h`<div class="facts flat mt">${lines || `<div><span>měsíční listy</span><b>žádné nenalezeny</b></div>`}</div>
         ${d.other.length ? `<p class="muted small mt">ostatní listy (appka je nečte jako měsíce): ${esc(d.other.join(", "))}</p>` : ""}`;
       return true;
