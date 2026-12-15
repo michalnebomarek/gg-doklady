@@ -12,12 +12,15 @@ import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
 import { learn, monthOf, nextNumber } from "./logic.js";
-import { cellDate, findLayout, fstr, nextFromRows, rowValues, scanMonthRows } from "./sheet-logic.js";
+import { cellDate, findLayout, fstr, nextFromRows, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
 
 const LOG = "_appka";
 const MONTHS = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
 // tolerantní: "Listopad 26", "listopad 2026", "Listopad26", "Listopad_26"
 const MONTH_SHEET = new RegExp(`^\\s*(${MONTHS.join("|")})[\\s_-]*(?:20)?(\\d{2})\\s*$`, "i");
+const KC = { type: "CURRENCY", pattern: '#,##0.00 "Kč"' };
+const EUR_FMT = { type: "CURRENCY", pattern: '#,##0.00 "€"' };
+const DATE_FMT = { type: "DATE", pattern: "d. m. yyyy" };
 const CHUNK = 40000; // max. znaků JSON v jedné buňce deníku
 
 function sheetToMonth(title) {
@@ -55,6 +58,7 @@ export class GoogleStore {
     this.title = meta.properties.title;
     this.S = G.argSep(meta.properties.locale);
     await this.ensureAppSheets();
+    try { await this.tidyAppSheets(); } catch (e) { this.warnings.push(`pomocné listy se nepodařilo uklidit: ${e.message}`); }
     await this.loadLog();
     await this.loadLists();
     return this;
@@ -176,20 +180,15 @@ export class GoogleStore {
         const { rows, skipped, layout, values } = await this.sheetRows(m.month, true);
         const sum = rows.reduce((a, r) => a + (Number(r.kolik) || 0), 0);
         const tv = layout && layout.total ? Number((values[layout.totalRow] || [])[layout.cols.kolik]) : NaN;
-        // vzorec Celkem (jen jeho tvar, ne data) a řádky dokladů, které do něj nepatří
-        let formula = "", outside = [];
-        if (layout && layout.total) {
-          const col = String.fromCharCode(65 + layout.cols.kolik);
-          formula = String((await G.getFormulas(this.sid, G.rng(m.title, `${col}${layout.totalRow + 1}`)))[0]?.[0] ?? "");
-          const ranges = [...formula.matchAll(new RegExp(`${col}(\\d+)\\s*:\\s*${col}(\\d+)`, "gi"))].map((x) => [Number(x[1]), Number(x[2])]);
-          if (/^=\s*SUM\(/i.test(formula) && ranges.length) {
-            outside = rows.filter((r) => !ranges.some(([a, b]) => r.row + 1 >= a && r.row + 1 <= b)).map((r) => r.row + 1);
-          }
-        }
+        // řádky dokladů, které vzorec Celkem nepočítá (jen tvar vzorce, ne data)
+        const { formula } = await this.sheetRows(m.month);
+        const outside = layout?.sumRanges ? rows.filter((r) => !layout.sumRanges.some(([a, b]) => r.row + 1 >= a && r.row + 1 <= b)).map((r) => r.row + 1) : [];
+        const headerIn = layout?.sumRanges ? layout.sumRanges.some(([a, b]) => layout.headerRow + 1 >= a && layout.headerRow + 1 <= b) : false;
+        const fixable = /^=\s*SUM\(\s*\$?[A-Z]\$?\d+\s*:\s*\$?[A-Z]\$?\d+\s*\)\s*$/i.test(formula) && (outside.length > 0 || headerIn);
         out.push({ title: m.title, month: m.month, rows: rows.length, ok: !!layout, sum, celkem: Number.isFinite(tv) ? tv : null,
           skipped: skipped.length, skippedSum: skipped.reduce((a, r) => a + r.kolik, 0),
           head: layout ? (values[layout.headerRow] || []).map((v) => String(v).trim()).filter(Boolean).join(" · ") : "", std: layout?.std,
-          hasNum: layout?.hasNum, formula: formula.startsWith("=") ? formula : "", outside });
+          hasNum: layout?.hasNum, formula: formula.startsWith("=") ? formula : "", outside, fixable, headerIn });
       } catch (e) {
         out.push({ title: m.title, month: m.month, rows: 0, ok: false, err: e.message });
       }
@@ -267,9 +266,12 @@ export class GoogleStore {
    */
   formatRequests(sheetId, layout) {
     const h = layout.headerRow, t = layout.totalRow;
-    const R = (r0, r1, c0 = 0, c1 = 9) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
+    const c = layout.cols || { kolik: 2, eur: 3, kdy: 5 };
+    const width = Math.max(9, ...Object.values(c).map((x) => x + 1));
+    const R = (r0, r1, c0 = 0, c1 = width) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
     const ink = { red: 0.13, green: 0.13, blue: 0.13 };
-    const line = (c) => ({ style: "SOLID", width: 1, color: { red: c, green: c, blue: c } });
+    const line = (g) => ({ style: "SOLID", width: 1, color: { red: g, green: g, blue: g } });
+    const fmt = (col, r0, r1, numberFormat) => ({ repeatCell: { range: R(r0, r1, col, col + 1), cell: { userEnteredFormat: { numberFormat } }, fields: "userEnteredFormat.numberFormat" } });
     return [
       { repeatCell: { range: R(h, t + 1), cell: { userEnteredFormat: { backgroundColor: { red: 1, green: 1, blue: 1 }, borders: {}, textFormat: { bold: false, italic: false, foregroundColor: ink } } },
         fields: "userEnteredFormat.backgroundColor,userEnteredFormat.borders,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.italic,userEnteredFormat.textFormat.foregroundColor" } },
@@ -277,23 +279,50 @@ export class GoogleStore {
         fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.borders" } },
       { repeatCell: { range: R(t, t + 1), cell: { userEnteredFormat: { textFormat: { bold: true, foregroundColor: ink }, borders: { top: line(0.2) } } },
         fields: "userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.borders" } },
-      { repeatCell: { range: R(h + 1, t + 1, 2, 4), cell: { userEnteredFormat: { numberFormat: { type: "NUMBER", pattern: "#,##0.00" } } }, fields: "userEnteredFormat.numberFormat" } },
-      { repeatCell: { range: R(h + 1, t, 5, 6), cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "d. m. yyyy" } } }, fields: "userEnteredFormat.numberFormat" } },
+      fmt(c.kolik, h + 1, t + 1, KC),
+      fmt(c.eur, h + 1, t + 1, EUR_FMT),
+      fmt(c.kdy, h + 1, t, DATE_FMT),
       ...(h <= 3 ? [{ updateSheetProperties: { properties: { sheetId, gridProperties: { frozenRowCount: h + 1 } }, fields: "gridProperties.frozenRowCount" } }] : []),
     ];
   }
 
-  /** Jen pro TEST tabulku (název musí obsahovat „test“): nový vzhled všech měsíčních listů. */
+  /** Nový vzhled všech měsíčních listů téhle tabulky (jen formát, hodnoty se nemění). */
   async restyleAll() {
-    if (!/test/i.test(this.title || "")) throw new Error("vzhled starých listů měním jen v tabulce, která má v názvu „TEST“.");
     let n = 0;
     for (const m of this.monthSheets()) {
       const { layout } = await this.sheetRows(m.month, true);
-      if (!layout || !layout.total || !layout.std) continue;
+      if (!layout || !layout.total) continue;
       await G.batchUpdate(this.sid, this.formatRequests(this.sheets.get(m.title).sheetId, layout));
       n++;
     }
     return n;
+  }
+
+
+  /** Na Michalovo klepnutí: součet Celkem přes všechny řádky mezi hlavičkou a Celkem. Mění jen tu jednu buňku. */
+  async fixSum(month) {
+    const { title, layout, formula } = await this.sheetRows(month, true);
+    if (!layout || !layout.total || !/^=\s*SUM\(/i.test(formula)) throw new Error("tenhle součet neumím opravit sám");
+    const col = layout.sumCol;
+    await G.updateValues(this.sid, G.rng(title, `${col}${layout.totalRow + 1}`), [[`=SUM(${col}${layout.headerRow + 2}:${col}${layout.totalRow})`]]);
+    this.monthCache.delete(month);
+  }
+
+  /** Pomocné listy appky: na konec tabulky a skryté (kromě Přehledu pro společníky). */
+  async tidyAppSheets() {
+    const mine = [...Object.keys(APP_SHEETS), "Přehled"].map((t) => this.N(t)).filter((t) => this.sheets.has(t));
+    const total = this.sheets.size;
+    const requests = [];
+    mine.forEach((t, i) => {
+      const p = this.sheets.get(t);
+      const hidden = t !== this.N("Přehled");
+      const index = total - mine.length + i;
+      if (p.index !== index || !!p.hidden !== hidden) {
+        requests.push({ updateSheetProperties: { properties: { sheetId: p.sheetId, index: total, hidden }, fields: "index,hidden" } });
+        p.hidden = hidden;
+      }
+    });
+    if (requests.length) await G.batchUpdate(this.sid, requests);
   }
 
   /** Řádky měsíčního listu (z tabulky). */
@@ -304,8 +333,16 @@ export class GoogleStore {
     if (c && !fresh && Date.now() - c.at < 60_000) return c;
     const values = await G.getValues(this.sid, G.rng(title, "A1:I"));
     const layout = findLayout(values);
+    let formula = "";
+    if (layout && layout.total) {
+      // vzorec Celkem: appka počítá přesně ty řádky, které počítá tabulka
+      const col = String.fromCharCode(65 + layout.cols.kolik);
+      formula = String((await G.getFormulas(this.sid, G.rng(title, `${col}${layout.totalRow + 1}`)))[0]?.[0] ?? "");
+      layout.sumRanges = sumRanges(formula, col);
+      layout.sumCol = col;
+    }
     const { rows, skipped } = layout ? scanMonthRows(values, layout, month) : { rows: [], skipped: [] };
-    const out = { title, rows, skipped, layout, values, at: Date.now() };
+    const out = { title, rows, skipped, layout, values, formula, at: Date.now() };
     this.monthCache.set(month, out);
     return out;
   }
@@ -323,17 +360,17 @@ export class GoogleStore {
     try {
       const { rows } = await this.sheetRows(month);
       const ownNums = new Set(own.map((d) => Number(d.num)));
-      fromSheet = rows.filter((r) => !ownNums.has(r.num)).map((r) => ({ ...r, id: `list-${month}-${r.num}`, month, fromSheet: true, files: [] }));
+      fromSheet = rows.filter((r) => r.num == null || !ownNums.has(r.num)).map((r) => ({ ...r, id: r.num == null ? `list-${month}-r${r.row}` : `list-${month}-${r.num}`, month, fromSheet: true, files: [] }));
     } catch (e) {
       this.warnings.push(e.message);
     }
-    return [...own, ...fromSheet].sort((a, b) => b.num - a.num);
+    return [...own, ...fromSheet].sort((a, b) => (b.num ?? 0) - (a.num ?? 0) || (b.row ?? 0) - (a.row ?? 0));
   }
 
   async doklad(id) {
     const own = this.db.doklady.find((d) => d.id === id);
     if (own) return own;
-    const m = /^list-(\d{4}-\d{2})-(\d+)$/.exec(id);
+    const m = /^list-(\d{4}-\d{2})-(r?\d+)$/.exec(id);
     if (!m) return null;
     return (await this.doklady(m[1])).find((d) => d.id === id) || null;
   }
@@ -396,10 +433,12 @@ export class GoogleStore {
       { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 0, endColumnIndex: 9 },
         cell: { userEnteredFormat: { backgroundColor: { red: 1, green: 1, blue: 1 }, textFormat: { bold: false, italic: false, foregroundColor: { red: 0.13, green: 0.13, blue: 0.13 } } } },
         fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat.bold,userEnteredFormat.textFormat.italic,userEnteredFormat.textFormat.foregroundColor" } },
-      { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 2, endColumnIndex: 4 },
-        cell: { userEnteredFormat: { numberFormat: { type: "NUMBER", pattern: "#,##0.00" } } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 2, endColumnIndex: 3 },
+        cell: { userEnteredFormat: { numberFormat: KC } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 3, endColumnIndex: 4 },
+        cell: { userEnteredFormat: { numberFormat: EUR_FMT } }, fields: "userEnteredFormat.numberFormat" } },
       { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 5, endColumnIndex: 6 },
-        cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "d. m. yyyy" } } }, fields: "userEnteredFormat.numberFormat" } },
+        cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
     ]);
     await G.updateValues(this.sid, G.rng(title, `A${row1}:I${row1}`), [rowValues(d, d.files?.[0]?.url, this.S)]);
     // součet Celkem: prostý SUM ve sloupci C přepíšeme tak, aby bral všechny řádky dokladů
@@ -564,7 +603,7 @@ export class GoogleStore {
     if (!months.length) return;
     const PR = this.N("Přehled");
     if (!this.sheets.has(PR)) {
-      const res = await G.batchUpdate(this.sid, [{ addSheet: { properties: { title: PR, index: 1 } } }]);
+      const res = await G.batchUpdate(this.sid, [{ addSheet: { properties: { title: PR, index: this.sheets.size } } }]);
       this.sheets.set(PR, res.replies[0].addSheet.properties);
     }
     const ref = (t) => `'${t.replace(/'/g, "''")}'`;

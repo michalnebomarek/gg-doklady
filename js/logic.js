@@ -19,7 +19,7 @@ export function nextNumber(dokladyInMonth) {
 
 /** Díry v číslování (např. 1, 2, 4 -> [3]). */
 export function numberGaps(dokladyInMonth) {
-  const nums = new Set(dokladyInMonth.map((d) => Number(d.num)).filter(Number.isInteger));
+  const nums = new Set(dokladyInMonth.filter((d) => d.num != null).map((d) => Number(d.num)).filter((n) => Number.isInteger(n) && n > 0));
   const max = Math.max(0, ...nums);
   const gaps = [];
   for (let i = 1; i <= max; i++) if (!nums.has(i)) gaps.push(i);
@@ -29,7 +29,7 @@ export function numberGaps(dokladyInMonth) {
 /** Čísla použitá víckrát. */
 export function duplicateNumbers(dokladyInMonth) {
   const seen = new Map();
-  for (const d of dokladyInMonth) seen.set(d.num, (seen.get(d.num) || 0) + 1);
+  for (const d of dokladyInMonth) if (d.num != null) seen.set(d.num, (seen.get(d.num) || 0) + 1);
   return [...seen].filter(([, c]) => c > 1).map(([n]) => n);
 }
 

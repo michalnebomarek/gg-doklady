@@ -17,10 +17,18 @@ test("rozložení listu a řádky", () => {
   assert.equal(l.headerRow, 1);
   assert.equal(l.totalRow, 6);
   assert.equal(l.std, true);
-  const rows = S.parseMonthRows(values, l, "2026-11");
+  // bez znalosti vzorce se počítá i řádek bez čísla (jako ho počítá Celkem)
+  let rows = S.parseMonthRows(values, l, "2026-11");
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].num, null);
+  // vzorec Celkem =SUM(C3) + C5 (bez řádku 4): řádek bez čísla se nepočítá
+  l.sumRanges = S.sumRanges("=SUM(C3;C5)", "C");
+  rows = S.parseMonthRows(values, l, "2026-11");
   assert.equal(rows.length, 2);
   assert.equal(rows[0].kdy, "2026-11-01");
   assert.deepEqual([rows[1].uhrada, rows[1].platil, rows[1].kdy, rows[1].akce], ["pokladna", "Martin", "2026-11-09", "Winter"]);
+  assert.deepEqual(S.sumRanges("=SUM($C$2:$C$40)", "C"), [[2, 40]]);
+  assert.equal(S.sumRanges("=C2+C3", "C"), null);
   assert.equal(S.nextFromRows(rows), 3);
 });
 
@@ -50,13 +58,14 @@ test("starší list: jiné pořadí sloupců, částky jako text, bez Celkem", (
   assert.equal(l.total, false);
   assert.equal(l.std, false);
   const { rows, skipped } = S.scanMonthRows(v, l, "2026-08");
-  assert.equal(rows.length, 2);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2].num, null);
   assert.equal(rows[0].kolik, 1234.5);
   assert.equal(rows[0].co, "Benzín");
   assert.equal(rows[0].kdy, "2026-08-03");
   assert.equal(rows[0].uhrada, "pokladna");
   assert.equal(rows[1].kdy, "2026-08-05");
-  assert.equal(skipped.length, 1);
+  assert.equal(skipped.length, 0); // bez vzorce Celkem se bere i řádek bez čísla
 });
 
 test("starší list úplně bez čísel dokladů", () => {

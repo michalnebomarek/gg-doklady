@@ -59,7 +59,7 @@ async function viewDoklady(month) {
       </div>
       ${shown.length ? `<div class="list">${shown.map((d) => h`
         <a class="row" href="#/doklad/${esc(d.id)}">
-          <span class="no">${d.num}</span>
+          <span class="no">${d.num ?? "–"}</span>
           <div class="t">
             <div class="name">${esc(d.co)}</div>
             <div class="meta">${f.dateShort(d.kdy)} · ${uhradaText(d)}${d.typ === "vyber" ? ` <span class="pill">výběr hotovosti</span>` : needsFile(d) ? ` <span class="pill warn">chybí soubor</span>` : ""}</div>
@@ -445,7 +445,7 @@ async function viewDoklad(id) {
   $view.innerHTML = h`
     <main>
       <a class="back" href="#/doklady/${d.month}">${ICON.left}${f.monthLabel(d.month)}</a>
-      <h1 class="title"><span class="muted">${d.num}</span> ${esc(d.co)}</h1>
+      <h1 class="title"><span class="muted">${d.num ?? "–"}</span> ${esc(d.co)}</h1>
       <p class="big-amount num">${f.kc(d.kolik)}${d.eur ? `<small>${f.eur(d.eur)}</small>` : ""}</p>
       <div class="facts">
         <div><span>kdy</span><b>${f.date(d.kdy)}</b></div>

@@ -21,7 +21,7 @@ export function googleSection() {
         <button class="btn sec small" data-g="folder">jiná složka</button>
         <button class="btn sec small" data-g="attach">připojit složky měsíce</button>
         <button class="btn sec small" data-g="diag">co appka v tabulce vidí</button>
-        ${/test/i.test(store.title || "") ? `<button class="btn sec small" data-g="restyle">nový vzhled listů (test)</button>` : ""}
+        <button class="btn sec small" data-g="restyle">nový vzhled měsíčních listů</button>
         <button class="btn ghost small" data-g="disconnect">odpojit</button>
       </div>
       <div id="g-msg"></div>
@@ -89,9 +89,21 @@ export async function handleGoogleClick(e, rerender) {
       return true;
     }
     if (act === "restyle") {
+      if (b.dataset.sure !== "1") {
+        b.dataset.sure = "1";
+        b.textContent = `opravdu v „${store.title}“? klepni znovu`;
+        msg(`změní se jen barvy, písmo a formát čísel (Kč, datum) ve všech měsíčních listech tabulky „${store.title}“. hodnoty ani vzorce se nemění.`, "warn");
+        return true;
+      }
       msg("upravuju vzhled…", "warn");
       const n = await store.restyleAll();
       msg(`hotovo, upravené měsíční listy: ${n}. hodnoty se nezměnily, jen barvy a písmo.`, "ok");
+      return true;
+    }
+    if (b.dataset.fix) {
+      await store.fixSum(b.dataset.fix);
+      msg("součet opravený. pouštím kontrolu znovu…", "ok");
+      document.querySelector("[data-g=diag]")?.click();
       return true;
     }
     if (act === "diag") {
@@ -108,11 +120,13 @@ export async function handleGoogleClick(e, rerender) {
           m.celkem !== null ? `v tabulce Celkem ${kc(m.celkem)}` : "bez řádku Celkem",
           m.skipped ? `${m.skipped} řádků bez čísla (${kc(m.skippedSum)}) nepočítám${byLoans ? ", tabulka je v Celkem má, proto rozdíl" : ""}` : "",
           m.hasNum === false ? "list nemá čísla dokladů, beru každý řádek s částkou" : "",
-          m.outside.length ? `Celkem v tabulce nepočítá řádky ${m.outside.join(", ")}` : "",
+          m.outside.length ? `Celkem v tabulce nepočítá doklady na řádcích ${m.outside.join(", ")}` : "",
+          m.headerIn ? "Celkem v tabulce sčítá i hlavičku" : "",
           diff && m.formula ? `vzorec Celkem: ${esc(m.formula)}` : "",
           m.std || m.hasNum === false ? "" : `sloupce: ${esc(m.head)}`,
         ].filter(Boolean).join(" · ");
-        return `<div><span>${esc(m.title)}</span><b>${m.rows} dokladů · ${kc(m.sum)}${diff ? ` <span class="dot pend"></span>` : ""}<br><small class="muted">${extra}</small></b></div>`;
+        const fix = m.fixable ? `<br><button class="btn sec small mt" data-g="fix" data-fix="${m.month}">opravit součet Celkem v tabulce</button>` : "";
+        return `<div><span>${esc(m.title)}</span><b>${m.rows} dokladů · ${kc(m.sum)}${diff ? ` <span class="dot pend"></span>` : ""}<br><small class="muted">${extra}</small>${fix}</b></div>`;
       }).join("");
       el.innerHTML = h`<div class="facts flat mt">${lines || `<div><span>měsíční listy</span><b>žádné nenalezeny</b></div>`}</div>
         ${d.other.length ? `<p class="muted small mt">ostatní listy (appka je nečte jako měsíce): ${esc(d.other.join(", "))}</p>` : ""}`;

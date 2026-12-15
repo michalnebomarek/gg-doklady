@@ -66,6 +66,18 @@ const num = (v) => {
   return t === "" ? NaN : Number(t);
 };
 
+/**
+ * Rozsahy řádků (od 1), které sčítá vzorec Celkem ve sloupci col (např. "C"), nebo null,
+ * když to není SUM s rozsahy (pak se bere všechno mezi hlavičkou a Celkem).
+ */
+export function sumRanges(formula, col) {
+  const f = String(formula || "");
+  if (!/^=\s*SUM\(/i.test(f)) return null;
+  const re = new RegExp(`\\$?${col}\\$?(\\d+)(?:\\s*:\\s*\\$?${col}\\$?(\\d+))?`, "gi");
+  const out = [...f.matchAll(re)].map((m) => [Number(m[1]), Number(m[2] || m[1])]).map(([a, b]) => [Math.min(a, b), Math.max(a, b)]);
+  return out.length ? out : null;
+}
+
 /** Řádky dokladů z měsíčního listu (jen řádky s číslem dokladu). Nic nezapisuje. */
 export function parseMonthRows(values, layout, month) {
   return scanMonthRows(values, layout, month).rows;
@@ -86,10 +98,13 @@ export function scanMonthRows(values, layout, month) {
       if (!String(r[c.co] ?? "").trim() || !Number.isFinite(k) || k === 0) continue;
       n = ++seq;
     }
+    const inSum = (row) => !layout.sumRanges || layout.sumRanges.some(([a, b]) => row + 1 >= a && row + 1 <= b);
     if (!Number.isInteger(n) || n < 1) {
       const k = num(r[c.kolik]);
-      if (Number.isFinite(k) && k !== 0 && String(r[c.kolik] ?? "").trim() !== "") skipped.push({ row: i, kolik: k, co: String(r[c.co] ?? "").trim() });
-      continue;
+      if (!Number.isFinite(k) || k === 0 || String(r[c.kolik] ?? "").trim() === "") continue;
+      // řádek bez čísla (zápůjčka, vklad…): když ho tabulka počítá do Celkem, počítá ho i appka
+      if (!inSum(i)) { skipped.push({ row: i, kolik: k, co: String(r[c.co] ?? "").trim() }); continue; }
+      n = null;
     }
     const kdoRaw = String(r[c.kdo] ?? "");
     const kdo = low(kdoRaw);
@@ -108,7 +123,7 @@ export function scanMonthRows(values, layout, month) {
       kategorie: String(r[c.kategorie] ?? "").trim() || null,
       akce: String(r[c.akce] ?? "").trim() || null,
       row: i,
-      ...(layout.hasNum === false ? { bezCisla: true } : {}),
+      ...(layout.hasNum === false || n === null ? { bezCisla: true } : {}),
     });
   }
   return { rows: out, skipped };
