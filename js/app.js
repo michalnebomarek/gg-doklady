@@ -721,5 +721,20 @@ if (isConnected()) {
 else route();
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
-  navigator.serviceWorker.register("sw.js");
+  // nová verze se načte sama: kontrola při startu a při každém návratu do appky,
+  // po aktivaci nové verze se stránka obnoví (ale ne uprostřed rozepsaného dokladu)
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+    reg.update().catch(() => {});
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
+  });
+  let reloading = false;
+  const reloadSafe = () => {
+    if (reloading) return;
+    const busy = /^#\/(novy|prijem|vyber|zapujcka)/.test(location.hash);
+    if (busy) { window.addEventListener("hashchange", reloadSafe, { once: true }); return; }
+    reloading = true;
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (hadController) reloadSafe(); });
 }

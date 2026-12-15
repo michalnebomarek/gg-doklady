@@ -1,6 +1,6 @@
 // Service worker: appka funguje i bez signálu. Ukládá jen vlastní soubory appky,
 // žádná data dokladů. Při nové verzi změň VERSION (stejně jako v js/version.js).
-const VERSION = "0.5.3";
+const VERSION = "0.5.4";
 const CACHE = `gg-doklady-${VERSION}`;
 const FILES = [
   "./", "index.html", "manifest.webmanifest",
@@ -15,7 +15,7 @@ const FILES = [
 ];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {
@@ -31,7 +31,7 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    fetch(e.request, { cache: "no-cache" })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
