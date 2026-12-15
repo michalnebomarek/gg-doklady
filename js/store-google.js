@@ -27,6 +27,8 @@ const CHUNK = 40000;
 // prostý součet jednoho rozsahu nebo buňky: =SUM(C2:C20), =SUM(C1), =SUM(#REF!)
 const SIMPLE_SUM = /^=\s*SUM\(\s*(\$?[A-Z]\$?\d+(\s*:\s*\$?[A-Z]\$?\d+)?|#REF!)\s*\)\s*$/i; // max. znaků JSON v jedné buňce deníku
 
+const monthOfTitle = (t) => sheetToMonth(t);
+
 function sheetToMonth(title) {
   const m = MONTH_SHEET.exec(title);
   if (!m) return null;
@@ -264,10 +266,7 @@ export class GoogleStore {
         const c = String.fromCharCode(65 + linkCol);
         await G.updateValues(this.sid, G.rng(title, `${c}${totalRow1}`), [[`=HYPERLINK(${fstr(G.folderUrl(folders.month || folders.karta))}${this.S}"link")`]]);
       }
-      // popisky sloupců G–I v hlavičce nového listu (jen prázdné buňky)
-      const hv = values[layout.headerRow] || [];
-      const labels = ["kategorie", "poznámka", "akce"].map((t, i) => (String(hv[6 + i] ?? "").trim() ? hv[6 + i] : t));
-      await G.updateValues(this.sid, G.rng(title, `G${layout.headerRow + 1}:I${layout.headerRow + 1}`), [labels]);
+      await this.headerLabels(title, layout, values);
       // nový list appky dostane minimalistický vzhled
       await G.batchUpdate(this.sid, this.formatRequests(props.sheetId, { headerRow: layout.headerRow, totalRow: layout.headerRow + 1 }, linkCol >= 0 ? [[layout.headerRow + 1, linkCol]] : []));
     }
@@ -307,8 +306,9 @@ export class GoogleStore {
   async restyleAll() {
     let n = 0;
     for (const m of this.monthSheets()) {
-      const { layout } = await this.sheetRows(m.month, true);
+      const { layout, values } = await this.sheetRows(m.month, true);
       if (!layout || !layout.total) continue;
+      await this.headerLabels(m.title, layout, values);
       const f = await G.getFormulas(this.sid, G.rng(m.title, "A1:Z"));
       const links = [];
       f.forEach((row, r) => (row || []).forEach((v, c) => { if (/HYPERLINK\(/i.test(String(v))) links.push([r, c]); }));
@@ -333,6 +333,10 @@ export class GoogleStore {
    * Týká se jen řádků, které zapsala appka sama.
    */
   async migrateCategoryToG() {
+    for (const month of [...new Set(this.db.doklady.map((d) => d.month))]) {
+      const { title, layout, values } = await this.sheetRows(month);
+      await this.headerLabels(title, layout, values);
+    }
     if (this.db.migrace?.kategorieG) return;
     const months = [...new Set(this.db.doklady.map((d) => d.month))];
     for (const month of months) {
@@ -348,6 +352,18 @@ export class GoogleStore {
       this.monthCache.delete(month);
     }
     await this.log("migrace", "kategorieG", true);
+  }
+
+  /** Popisky Kategorie / Poznámka / Akce do hlavičky (G–I), jen do prázdných buněk. */
+  async headerLabels(title, layout, values) {
+    if (!layout || !layout.std) return;
+    const hv = values[layout.headerRow] || [];
+    const want = ["Kategorie", "Poznámka", "Akce"];
+    const cur = [6, 7, 8].map((c) => String(hv[c] ?? "").trim());
+    if (cur.every(Boolean)) return;
+    const labels = cur.map((v, i) => v || want[i]);
+    await G.updateValues(this.sid, G.rng(title, `G${layout.headerRow + 1}:I${layout.headerRow + 1}`), [labels]);
+    this.monthCache.delete(monthOfTitle(title));
   }
 
   /** Michal: tenhle měsíc neřešit (rozdíl je v pořádku). */
@@ -468,6 +484,7 @@ export class GoogleStore {
     const { layout, rows } = await this.sheetRows(month, true);
     if (!layout || !layout.total) throw new Error(`v listu „${title}“ jsem nenašel hlavičku „fa“ nebo řádek „Celkem“. nic jsem nezapsal.`);
     if (!layout.std) throw new Error(`list „${title}“ má sloupce v jiném pořadí než fa, Co, Kolik, EUR, Kdo, Kdy. nic jsem nezapsal, ať nic nerozbiju.`);
+    await this.headerLabels(title, layout, (await this.sheetRows(month)).values);
     if (rows.some((r) => r.num === Number(d.num))) this.warnings.push(`číslo ${d.num} už v listu „${title}“ je, řádek jsem přesto přidal`);
     const props = this.sheets.get(title);
     // firemní doklad: hned za poslední řádek, který sčítá Celkem; osobní: těsně nad Celkem, mimo součet
