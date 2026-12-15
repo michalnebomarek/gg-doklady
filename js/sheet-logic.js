@@ -83,40 +83,59 @@ export function parseMonthRows(values, layout, month) {
   return scanMonthRows(values, layout, month).rows;
 }
 
-/** Totéž, navíc spočítá řádky bez čísla (ruční "+" řádky apod.) – pro kontrolu. */
-export function scanMonthRows(values, layout, month) {
+const LOAN_RE = /(za|zá)?půjč|pujc|vklad|vrác|vrac|splát|splac|splác/i;
+const TOTAL_RE = /^(celkem|součet|soucet|suma|zůstatek|zustatek|mezisoučet)/i;
+const AGG_RE = /^=\s*(SUM|SUBTOTAL|SUMIF|SUMIFS|SUMA)\s*\(/i;
+
+/**
+ * Projde měsíční list. Doklady v rozsahu vzorce Celkem jsou firemní. Všechno ostatní s částkou
+ * (mezi koncem součtu a Celkem i pod Celkem) je „mimo firmu“ (osobní) – Michalovo pravidlo.
+ * Řádky se zápůjčkou / vrácením mimo součet jdou do skipped (patří do listu Zápůjčky).
+ * opts.people = jména pro poznání pokladny („Martin“ ve sloupci Kdo), opts.formulas = vzorce sloupce Kolik.
+ */
+export function scanMonthRows(values, layout, month, opts = {}) {
   const c = layout.cols || STD_COLS;
+  const people = (opts.people || []).map((p) => low(p));
+  const fC = opts.formulas || [];
   const out = [];
   const skipped = [];
   let seq = 0;
-  for (let i = layout.headerRow + 1; i < layout.totalRow; i++) {
+  const inSum = (row) => !layout.sumRanges || layout.sumRanges.some(([a, b]) => row + 1 >= a && row + 1 <= b);
+  const end = values.length;
+  for (let i = layout.headerRow + 1; i < end; i++) {
+    if (layout.total && i === layout.totalRow) continue;
+    const below = layout.total && i > layout.totalRow;
     const r = values[i] || [];
+    const co = String(r[c.co] ?? "").trim();
+    const kRaw = r[c.kolik];
+    const k = num(kRaw);
+    const hasAmount = Number.isFinite(k) && k !== 0 && String(kRaw ?? "").trim() !== "";
+    if (below) {
+      // pod Celkem: jen skutečné řádky s popisem a částkou, ne mezisoučty
+      if (!co || !hasAmount) continue;
+      if (TOTAL_RE.test(co) || r.slice(0, 3).some((v) => TOTAL_RE.test(String(v ?? "").trim())) || AGG_RE.test(String(fC[i]?.[0] ?? ""))) continue;
+    }
     let n = num(r[c.num]);
-    // starší list bez sloupce s číslem dokladu: doklad je každý řádek s popisem a částkou, číslo podle pořadí
     if (layout.hasNum === false) {
-      const k = num(r[c.kolik]);
-      if (!String(r[c.co] ?? "").trim() || !Number.isFinite(k) || k === 0) continue;
+      if (!co || !hasAmount) continue;
       n = ++seq;
     }
-    const inSum = (row) => !layout.sumRanges || layout.sumRanges.some(([a, b]) => row + 1 >= a && row + 1 <= b);
+    const mimo = below || !inSum(i);
     if (!Number.isInteger(n) || n < 1) {
-      const k = num(r[c.kolik]);
-      if (!Number.isFinite(k) || k === 0 || String(r[c.kolik] ?? "").trim() === "") continue;
-      // řádek bez čísla (zápůjčka, vklad…): když ho tabulka počítá do Celkem, počítá ho i appka
-      if (!inSum(i)) { skipped.push({ row: i, kolik: k, co: String(r[c.co] ?? "").trim() }); continue; }
+      if (!hasAmount) continue;
+      if (mimo && LOAN_RE.test(co)) { skipped.push({ row: i, kolik: k, co }); continue; }
       n = null;
     }
-    // doklad, který vzorec Celkem nesčítá (např. osobní náklady pod součtem): appka ho ukáže zvlášť a nepočítá
-    const mimo = !inSum(i);
     const kdoRaw = String(r[c.kdo] ?? "");
     const kdo = low(kdoRaw);
-    const pokl = kdo.startsWith("pokladna") || kdo.startsWith("hotov");
-    const platil = pokl ? (/\(([^)]+)\)/.exec(kdoRaw)?.[1] || null) : null;
+    const byName = people.find((p) => kdo === p || kdo.startsWith(p + " ") || kdo.includes(`(${p})`));
+    const pokl = kdo.startsWith("pokladna") || kdo.startsWith("hotov") || !!byName;
+    const platil = pokl ? (/\(([^)]+)\)/.exec(kdoRaw)?.[1] || (byName ? opts.people[people.indexOf(byName)] : null)) : null;
     const eur = num(r[c.eur]);
     out.push({
       num: n,
-      co: String(r[c.co] ?? "").trim(),
-      kolik: num(r[c.kolik]) || 0,
+      co,
+      kolik: k || 0,
       eur: Number.isFinite(eur) && eur > 0 ? eur : null,
       uhrada: pokl ? "pokladna" : "karta",
       platil,
@@ -126,7 +145,7 @@ export function scanMonthRows(values, layout, month) {
       akce: String(r[c.akce] ?? "").trim() || null,
       row: i,
       ...(layout.hasNum === false || n === null ? { bezCisla: true } : {}),
-      ...(mimo ? { mimo: true } : {}),
+      ...(mimo ? { mimo: true, osobni: true } : {}),
     });
   }
   return { rows: out, skipped };

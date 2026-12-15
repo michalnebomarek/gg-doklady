@@ -6,7 +6,7 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 - Data smí proudit **jen mezi zařízením uživatele a jeho Google Diskem / Sheets**. Žádný backend, žádné externí API (ani AI/OCR, ani Claude API), žádná analytika, žádné CDN ani externí fonty za běhu. `index.html` má CSP, která kromě vlastních souborů povoluje jen domény Googlu (přihlášení, Picker, Drive, Sheets). Nic dalšího tam nepřidávej.
 - **Claude nečte skutečná data** (doklady, tabulku, Disk). Jen vymyšlená testovací data.
 - **Repozitář je veřejný.** Žádné Client ID, API klíče, tokeny ani ID složek v kódu. Michal je vyplní v appce (Nastavení), uloží se jen v jeho prohlížeči.
-- Nic na Disku nemaž ani nepřepisuj. Appka jen přidává (soubory i řádky). Výjimky (odsouhlasené): prostý součet `Celkem` v měsíčním listu, datum platby po potvrzené opravě podle výpisu (Michal o to požádal), číslo dokladu se stane proklikem po dodatečném přidání souboru, a list `Přehled`, který appka celý generuje.
+- Nic na Disku nemaž ani nepřepisuj. Appka jen přidává (soubory i řádky). Výjimky (odsouhlasené): prostý součet `Celkem` v měsíčním listu, datum platby po potvrzené opravě podle výpisu (Michal o to požádal), číslo dokladu se stane proklikem po dodatečném přidání souboru, list `Přehled`, který appka celý generuje, a na Michalovu žádost (2026-12-15) **smazání dokladu nahraného appkou** po dvojím potvrzení: soubory do koše na Disku (obnovitelné), řádek z listu pryč, další doklady appky v měsíci se přečíslují. Řádky zapsané ručně appka nemaže.
 - Když něco z toho nejde dodržet, zastav se a zeptej se.
 
 ## Rozhodnutí (přebíjí docs/ZADANI.md)

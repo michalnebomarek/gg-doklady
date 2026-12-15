@@ -224,3 +224,10 @@ body.no-scroll { overflow: hidden; }
 
 /* výběr „kdo“ v řádku (načtení zápůjček) */
 .acts select { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line, #ddd); border-radius: 999px; background: transparent; color: inherit; }
+
+/* celkový přehled */
+.overview { width: 100%; margin-top: var(--sp-3, 12px); }
+.overview th { text-align: right; font-weight: 500; color: var(--muted, #888); font-size: 13px; }
+.overview td.num { text-align: right; white-space: nowrap; }
+.scroll-x { overflow-x: auto; }
+.scroll-x td { white-space: nowrap; padding-right: 12px; }

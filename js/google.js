@@ -279,6 +279,16 @@ export const folderUrl = (id) => `https://drive.google.com/drive/folders/${id}`;
 
 // ---------- Sheets ----------
 
+/** Přesune soubor do koše na Disku (dá se 30 dní obnovit). Jen soubory, které nahrála appka. */
+export async function trashFile(fileId) {
+  return api(`${DRIVE}/files/${encodeURIComponent(fileId)}?fields=id`, { method: "PATCH", body: { trashed: true } });
+}
+
+/** Přejmenuje soubor na Disku. */
+export async function renameFile(fileId, name) {
+  return api(`${DRIVE}/files/${encodeURIComponent(fileId)}?fields=id,name,webViewLink`, { method: "PATCH", body: { name } });
+}
+
 export async function sheetMeta(sheetId) {
   return api(`${SHEETS}/${sheetId}?fields=properties(title,locale),sheets.properties`);
 }

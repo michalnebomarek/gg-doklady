@@ -39,6 +39,10 @@ export class DemoStore {
     return [...this.db.doklady];
   }
 
+  async allMonthDoklady() {
+    return [...this.db.doklady];
+  }
+
   async doklady(month) {
     return this.db.doklady.filter((d) => d.month === month).sort((a, b) => b.num - a.num);
   }
@@ -75,6 +79,26 @@ export class DemoStore {
     if (!d) throw new Error("doklad nenalezen");
     const { blob, ...meta } = file;
     d.files = [...(d.files || []), meta];
+    this.save();
+    return d;
+  }
+
+  async deleteDoklad(id) {
+    const d = this.db.doklady.find((x) => x.id === id);
+    if (!d) throw new Error("doklad nenalezen");
+    this.db.doklady = this.db.doklady.filter((x) => x.id !== id);
+    for (const x of this.db.doklady.filter((x) => x.month === d.month && Number(x.num) > Number(d.num))) {
+      const from = `${d.month}_${String(x.num).padStart(2, "0")}`;
+      x.num = Number(x.num) - 1;
+      const to = `${d.month}_${String(x.num).padStart(2, "0")}`;
+      x.files = (x.files || []).map((f) => ({ ...f, name: String(f.name).replace(from, to) }));
+    }
+    this.save();
+  }
+
+  async removeFile(id, fileId) {
+    const d = this.db.doklady.find((x) => x.id === id);
+    d.files = (d.files || []).filter((f, i) => (f.id ?? String(i)) !== fileId);
     this.save();
     return d;
   }

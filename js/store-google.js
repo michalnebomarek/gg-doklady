@@ -128,6 +128,7 @@ export class GoogleStore {
     };
     switch (kind) {
       case "doklad": upsert(db.doklady, { ...data, id }); break;
+      case "smazano": db.doklady = db.doklady.filter((x) => x.id !== id); break;
       case "prijem": upsert(db.prijmy, { ...data, id }); break;
       case "zapujcka": upsert(db.zapujcky, { ...data, id }); break;
       case "slozky": db.folders[id] = data; break;
@@ -195,13 +196,15 @@ export class GoogleStore {
         const tv = layout && layout.total ? Number((values[layout.totalRow] || [])[layout.cols.kolik]) : NaN;
         // řádky dokladů, které vzorec Celkem nepočítá (jen tvar vzorce, ne data)
         const { formula } = await this.sheetRows(m.month);
-        const outside = mimo.map((r) => r.row + 1);
+        const between = mimo.filter((r) => !layout.total || r.row < layout.totalRow);
+        const outside = between.map((r) => r.row + 1);
+        const betweenText = between.map((r) => `${r.row + 1}: ${r.co}`);
         const headerIn = layout?.sumRanges ? layout.sumRanges.some(([a, b]) => layout.headerRow + 1 >= a && layout.headerRow + 1 <= b) : false;
         const fixable = SIMPLE_SUM.test(formula) && (outside.length > 0 || headerIn);
         out.push({ title: m.title, month: m.month, rows: rows.length, ok: !!layout, sum, celkem: Number.isFinite(tv) ? tv : null,
           skipped: skipped.length, skippedSum: skipped.reduce((a, r) => a + r.kolik, 0),
           head: layout ? (values[layout.headerRow] || []).map((v) => String(v).trim()).filter(Boolean).join(" · ") : "", std: layout?.std,
-          hasNum: layout?.hasNum, formula: formula.startsWith("=") ? formula : "", outside, mimoSum: mimo.reduce((a, r) => a + (Number(r.kolik) || 0), 0), fixable, headerIn, neresit: !!this.db.neresit?.[m.month] });
+          hasNum: layout?.hasNum, formula: formula.startsWith("=") ? formula : "", outside, betweenText, betweenSum: between.reduce((a, r) => a + (Number(r.kolik) || 0), 0), mimoSum: mimo.reduce((a, r) => a + (Number(r.kolik) || 0), 0), fixable, headerIn, neresit: !!this.db.neresit?.[m.month] });
       } catch (e) {
         out.push({ title: m.title, month: m.month, rows: 0, ok: false, err: e.message });
       }
@@ -397,14 +400,18 @@ export class GoogleStore {
     const values = await G.getValues(this.sid, G.rng(title, "A1:I"));
     const layout = findLayout(values);
     let formula = "";
-    if (layout && layout.total) {
-      // vzorec Celkem: appka počítá přesně ty řádky, které počítá tabulka
+    let formulas = [];
+    if (layout) {
+      // vzorce ve sloupci Kolik: Celkem říká, co je firemní; mezisoučty pod ním se nepočítají
       const col = String.fromCharCode(65 + layout.cols.kolik);
-      formula = String((await G.getFormulas(this.sid, G.rng(title, `${col}${layout.totalRow + 1}`)))[0]?.[0] ?? "");
-      layout.sumRanges = sumRanges(formula, col);
+      formulas = await G.getFormulas(this.sid, G.rng(title, `${col}1:${col}`));
       layout.sumCol = col;
+      if (layout.total) {
+        formula = String(formulas[layout.totalRow]?.[0] ?? "");
+        layout.sumRanges = sumRanges(formula, col);
+      }
     }
-    const { rows, skipped } = layout ? scanMonthRows(values, layout, month) : { rows: [], skipped: [] };
+    const { rows, skipped } = layout ? scanMonthRows(values, layout, month, { people: this.db?.people || [], formulas }) : { rows: [], skipped: [] };
     const out = { title, rows, skipped, layout, values, formula, at: Date.now() };
     this.monthCache.set(month, out);
     return out;
@@ -416,6 +423,21 @@ export class GoogleStore {
     return [...this.db.doklady];
   }
 
+  /** Všechny doklady ze všech měsíců: záznamy appky + řádky z měsíčních listů (i osobní, mimo firmu). */
+  async allMonthDoklady() {
+    const months = new Set([...this.monthSheets().map((m) => m.month), ...this.db.doklady.map((d) => d.month)]);
+    const out = [];
+    for (const m of [...months].sort()) out.push(...(await this.doklady(m)));
+    return out;
+  }
+
+  /** Cizí list (např. Michalův „Vyrovnání“) jen ke čtení: hodnoty jako text a jako čísla. */
+  async readSheet(name) {
+    if (!this.sheets.has(name) || Object.values(this.names || {}).includes(name)) return null;
+    const [txt, raw] = await Promise.all([G.getValues(this.sid, G.rng(name, "A1:L80"), "FORMATTED_VALUE"), G.getValues(this.sid, G.rng(name, "A1:L80"))]);
+    return { txt, raw };
+  }
+
   /** Doklady měsíce: záznamy appky + řádky, které jsou jen v tabulce (zapsané ručně). */
   async doklady(month) {
     const own = this.db.doklady.filter((d) => d.month === month);
@@ -423,7 +445,8 @@ export class GoogleStore {
     try {
       const { rows } = await this.sheetRows(month);
       const ownNums = new Set(own.map((d) => Number(d.num)));
-      fromSheet = rows.filter((r) => r.num == null || !ownNums.has(r.num)).map((r) => ({ ...r, id: r.num == null ? `list-${month}-r${r.row}` : `list-${month}-${r.num}`, month, fromSheet: true, files: [] }));
+      const ownMimo = new Set(own.filter((d) => d.mimo).map((d) => Number(d.num)));
+      fromSheet = rows.filter((r) => r.num == null || (r.mimo ? !ownMimo.has(r.num) : !ownNums.has(r.num))).map((r) => ({ ...r, id: `list-${month}-r${r.row}`, month, fromSheet: true, files: [] }));
     } catch (e) {
       this.warnings.push(e.message);
     }
@@ -526,6 +549,79 @@ export class GoogleStore {
       this.warnings.push(`součet „Celkem“ v listu „${title}“ není obyčejný SUM, nový řádek do něj možná nepočítá. zkontroluj ho prosím.`);
     }
     this.monthCache.delete(month);
+  }
+
+  /** Řádek dokladu appky v měsíčním listu (podle čísla; osobní a firemní zvlášť). */
+  async findOwnRow(d) {
+    const { rows, title } = await this.sheetRows(d.month, true);
+    const r = rows.find((x) => x.num === Number(d.num) && !!x.mimo === !!d.mimo) || rows.find((x) => x.num === Number(d.num));
+    return { r, title };
+  }
+
+  /**
+   * Smazání dokladu (Michal o to požádal, potvrzuje se v appce dvakrát): soubory do koše na Disku,
+   * řádek z měsíčního listu pryč, další doklady appky v měsíci se přečíslují (soubory i čísla v listu).
+   */
+  async deleteDoklad(id) {
+    const d = this.db.doklady.find((x) => x.id === id);
+    if (!d) throw new Error("smazat jde jen doklad nahraný appkou. řádek, který je jen v tabulce, smaž v tabulce.");
+    const { r, title } = await this.findOwnRow(d);
+    for (const f of d.files || []) if (f.id) { try { await G.trashFile(f.id); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo dát do koše: ${e.message}`); } }
+    if (r) {
+      const props = this.sheets.get(title);
+      await G.batchUpdate(this.sid, [{ deleteDimension: { range: { sheetId: props.sheetId, dimension: "ROWS", startIndex: r.row, endIndex: r.row + 1 } } }]);
+    }
+    if (d.uhrada === "pokladna" && !d.osobni) {
+      await G.appendValues(this.sid, G.rng(this.N("Pokladna"), "A:F"), [[monthLabel(d.month), d.num, `smazáno: ${d.co}`, -Number(d.kolik), d.platil || "", new Date().toISOString().slice(0, 10)]]);
+    }
+    await this.log("smazano", id, { num: d.num, month: d.month });
+    this.monthCache.delete(d.month);
+    // když po smazání zbyl v Celkem neplatný odkaz (smazaný jediný řádek), dej tam 0
+    const after = await this.sheetRows(d.month, true);
+    if (after.layout?.total && /#REF!/i.test(after.formula)) await G.updateValues(this.sid, G.rng(title, `${after.layout.sumCol}${after.layout.totalRow + 1}`), [[0]]);
+    this.monthCache.delete(d.month);
+    await this.renumberAfter(d.month, Number(d.num));
+    try { await this.rebuildPrehled(); } catch { /* nevadí */ }
+  }
+
+  /** Po smazání čísla n: doklady appky s vyšším číslem posune o jedno dolů (jen když vyšší čísla jsou všechna appky). */
+  async renumberAfter(month, n) {
+    const { rows } = await this.sheetRows(month, true);
+    const own = this.db.doklady.filter((x) => x.month === month && Number(x.num) > n).sort((a, b) => a.num - b.num);
+    const ownNums = new Set(own.map((x) => Number(x.num)));
+    const foreign = rows.filter((x) => x.num > n && !ownNums.has(x.num));
+    if (foreign.length) { this.warnings.push(`čísla za ${n} jsou i v řádcích zapsaných ručně, nepřečísloval jsem je`); return; }
+    for (const d of own) {
+      const nn = Number(d.num) - 1;
+      const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(nn).padStart(2, "0")}`;
+      const files = [];
+      for (const f of d.files || []) {
+        const name = String(f.name).replace(from, to);
+        if (f.id && name !== f.name) { try { await G.renameFile(f.id, name); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přejmenovat: ${e.message}`); } }
+        files.push({ ...f, name });
+      }
+      const { r, title } = await this.findOwnRow(d);
+      const upd = { ...d, num: nn, files };
+      if (r) await G.updateValues(this.sid, G.rng(title, `A${r.row + 1}`), [[rowValues(upd, files[0]?.url, this.S)[0]]]);
+      await this.log("doklad", d.id, { num: nn, files });
+      this.monthCache.delete(month);
+    }
+  }
+
+  /** Smaže jeden soubor dokladu (do koše na Disku). Když to byl hlavní, odkaz v listu vede na další soubor. */
+  async removeFile(id, fileId) {
+    const d = this.db.doklady.find((x) => x.id === id);
+    if (!d) throw new Error("doklad nenalezen");
+    const f = (d.files || []).find((x) => x.id === fileId);
+    if (!f) throw new Error("soubor nenalezen");
+    await G.trashFile(fileId);
+    const files = d.files.filter((x) => x.id !== fileId);
+    if (d.files[0]?.id === fileId) {
+      const { r, title } = await this.findOwnRow(d);
+      if (r) await G.updateValues(this.sid, G.rng(title, `A${r.row + 1}`), [[rowValues(d, files[0]?.url, this.S)[0]]]);
+    }
+    await this.log("doklad", id, { files });
+    return this.db.doklady.find((x) => x.id === id);
   }
 
   async addFile(id, file) {

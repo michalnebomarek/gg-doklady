@@ -472,12 +472,37 @@ async function viewDoklad(id) {
         ${d.pozn ? `<div><span>poznámka</span><b>${esc(d.pozn)}</b></div>` : ""}
       </div>
       <h2 class="section-h">soubory · ${f.monthLabel(d.month)} / ${folder.toLowerCase()}</h2>
-      ${(d.files || []).length ? `<ul class="files">${d.files.map((x) => `<li>${x.thumb ? `<img src="${x.thumb}" alt="">` : `<span class="ext">${esc(extensionOf(x.name, x.mime))}</span>`}<span>${esc(x.name)}</span></li>`).join("")}</ul>`
+      ${(d.files || []).length ? `<ul class="files">${d.files.map((x, i) => `<li>${x.thumb ? `<img src="${x.thumb}" alt="">` : `<span class="ext">${esc(extensionOf(x.name, x.mime))}</span>`}<span>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}</span>${d.fromSheet || !store.removeFile ? "" : `<button class="chip" data-delfile="${i}">smazat</button>`}</li>`).join("")}</ul>`
         : `<p class="alert"><span class="dot pend"></span>k tomuhle dokladu zatím není soubor.</p>`}
       <div class="field mt"><label for="sfx">dovětek pro další soubor</label><input id="sfx" value="${(d.files || []).length ? "finální faktura" : ""}" placeholder="např. finální faktura"></div>
+      ${d.fromSheet ? `<p class="muted small mt">tenhle řádek je jen v tabulce (zapsaný ručně). upravit nebo smazat ho jde tam.</p>`
+        : store.deleteDoklad ? `<p class="mt"><button class="btn ghost small" data-act="deldoklad">smazat doklad</button></p>` : ""}
     </main>
     <div class="cta"><button class="btn sec" data-act="addfile">${ICON.upload}přidat soubor k dokladu</button></div>`;
-  $view.onclick = (e) => {
+  $view.onclick = async (e) => {
+    const del = e.target.closest("[data-act=deldoklad]");
+    if (del) {
+      if (del.dataset.sure !== "1") {
+        del.dataset.sure = "1";
+        del.textContent = "opravdu smazat? klepni znovu";
+        toast("soubory půjdou do koše na Disku, řádek z tabulky zmizí a další doklady se přečíslují");
+        return;
+      }
+      del.textContent = "mažu…";
+      try { await store.deleteDoklad(d.id); } catch (err) { toast(err.message); return; }
+      toast(`doklad ${d.num} smazaný`);
+      showWarnings();
+      location.hash = `#/doklady/${d.month}`;
+      return;
+    }
+    const df = e.target.closest("[data-delfile]");
+    if (df) {
+      if (df.dataset.sure !== "1") { df.dataset.sure = "1"; df.textContent = "opravdu?"; return; }
+      df.textContent = "mažu…";
+      try { await store.removeFile(d.id, d.files[Number(df.dataset.delfile)].id ?? df.dataset.delfile); } catch (err) { toast(err.message); return; }
+      toast("soubor je v koši na Disku");
+      return viewDoklad(d.id);
+    }
     if (e.target.closest("[data-act=addfile]")) {
       state.pendingFor = `soubor:${d.id}`;
       state.addSuffix = document.getElementById("sfx").value;
@@ -591,8 +616,55 @@ async function viewPrijem(month) {
   };
 }
 
+/** Celkový přehled: náklady po měsících, firemní a osobní zvlášť. */
+async function viewPrehled() {
+  $view.innerHTML = `<main><h1 class="title">přehled</h1><p class="muted">načítám měsíce z tabulky…</p></main>`;
+  const all = await store.allMonthDoklady();
+  const by = new Map();
+  for (const d of all) {
+    const m = d.month || monthOf(d.kdy);
+    const x = by.get(m) || { firm: 0, os: 0 };
+    if (d.mimo) x.os += Number(d.kolik) || 0; else x.firm += Number(d.kolik) || 0;
+    by.set(m, x);
+  }
+  const months = [...by].sort(([a], [b]) => (a < b ? 1 : -1));
+  const years = new Map();
+  for (const [m, x] of months) {
+    const y = m.slice(0, 4);
+    const t = years.get(y) || { firm: 0, os: 0 };
+    t.firm += x.firm; t.os += x.os; years.set(y, t);
+  }
+  $view.innerHTML = h`<main>
+    <h1 class="title">přehled</h1>
+    <p class="lead">náklady po měsících. firemní = to, co sčítá „Celkem“ v listu, osobní = mimo firmu.</p>
+    ${[...years].map(([y, t]) => `<div class="summary"><div class="total num">${f.kc(t.firm)} <small>· firemní ${y}</small></div>
+      <div class="split"><span>osobní <b class="num">${f.kc(t.os)}</b></span><span>dohromady <b class="num">${f.kc(t.firm + t.os)}</b></span></div></div>`).join("")}
+    ${months.length ? h`<table class="kvlist overview">
+      <tr><th></th><th>firemní</th><th>osobní</th></tr>
+      ${months.map(([m, x]) => `<tr><td><a href="#/doklady/${m}">${f.monthLabel(m)}</a></td><td class="num">${f.kc(x.firm)}</td><td class="num muted">${x.os ? f.kc(x.os) : "–"}</td></tr>`).join("")}
+    </table>` : `<div class="empty">zatím žádné náklady.</div>`}
+  </main>`;
+}
+
 async function viewVyrovnani() {
-  const [all, paid] = await Promise.all([store.allDoklady(), store.proplaceno()]);
+  $view.innerHTML = `<main><h1 class="title">vyrovnání</h1><p class="muted">načítám…</p></main>`;
+  const [allM, paid, sheet] = await Promise.all([store.allMonthDoklady(), store.proplaceno(), store.readSheet ? store.readSheet("Vyrovnání") : null]);
+  // starší měsíce vyrovnává Michalův list Vyrovnání; appka počítá od prosince 2026
+  const all = allM.filter((d) => (d.month || monthOf(d.kdy)) >= "2026-12");
+  const people = await store.people();
+  // Michalův list „Vyrovnání“: u každého jména poslední částka v řádku
+  const fromSheet = [];
+  if (sheet) {
+    sheet.raw.forEach((row, i) => {
+      const name = people.find((p) => (row || []).some((v) => String(v ?? "").trim().toLowerCase() === p.toLowerCase()));
+      if (!name) return;
+      const nums = (row || []).map((v, j) => ({ v, j })).filter((x) => typeof x.v === "number");
+      // popisek z hlavičky (první řádek nad jménem, který má text ve sloupcích s čísly)
+      const head = sheet.txt.slice(0, i).reverse().find((r) => nums.every((x) => String(r?.[x.j] ?? "").trim() && typeof sheet.raw[sheet.txt.indexOf(r)]?.[x.j] !== "number")) || [];
+      const label = nums.map((x) => `${head[x.j] ? head[x.j] + " " : ""}${sheet.txt[i]?.[x.j] ?? x.v}`).join(" · ");
+      if (nums.length) fromSheet.push({ who: name, kolik: nums[nums.length - 1].v, label, what: head[nums[nums.length - 1].j] || "" });
+    });
+  }
   const months = settlement(all);
   const isPaid = (month, who) => paid.find((p) => p.month === month && p.who === who);
   // dluh = vše z pokladny, co ještě není proplacené
@@ -603,6 +675,11 @@ async function viewVyrovnani() {
     <main>
       <h1 class="title">vyrovnání</h1>
       <p class="lead">kolik kdo zaplatil ze svého (pokladna) a firma mu to ještě neproplatila.</p>
+      ${fromSheet.length ? h`<h2 class="section-h">podle listu Vyrovnání v tabulce</h2>
+        <div class="people">${fromSheet.map((p) => `<div class="person"><small>${esc(p.who)}${p.what ? ` · ${esc(p.what)}` : ""}</small><b>${f.kc(p.kolik)}</b><small>${esc(p.label)}</small></div>`).join("")}</div>` : ""}
+      ${sheet ? h`<details class="card mt mb"><summary>celý list Vyrovnání</summary>
+        <div class="scroll-x"><table class="kvlist">${sheet.txt.filter((r) => (r || []).some(Boolean)).map((r) => `<tr>${r.map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</table></div></details>` : ""}
+      <h2 class="section-h">z dokladů od prosince 2026 (pokladna)</h2>
       ${totals.length ? `<div class="people">${totals.map((p) => `<div class="person"><small>${esc(p.who)} · dlužíme</small><b>${f.kc(p.total)}</b></div>`).join("")}</div>` : ""}
       ${months.length ? months.map((m) => h`
         <section class="card settle">
@@ -687,6 +764,7 @@ async function route() {
     case "prijmy": return viewPrijmy(valid(arg));
     case "prijem": return viewPrijem(valid(arg));
     case "vyrovnani": return viewVyrovnani();
+    case "prehled": return viewPrehled();
     case "kontrola": return viewKontrola(valid(arg));
     case "vyber": return viewVyber(valid(arg));
     case "zapujcky": return arg === "nacist" && store.findLoanRows ? viewZapujckyImport() : viewZapujcky();

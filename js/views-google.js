@@ -123,7 +123,8 @@ export async function handleGoogleClick(e, rerender) {
         const problem = diff || m.outside.length > 0 || m.headerIn;
         const extra = [
           m.celkem !== null ? `v tabulce Celkem ${kc(m.celkem)}` : "bez řádku Celkem",
-          m.outside.length ? `${m.outside.length} ${m.outside.length === 1 ? "řádek" : "řádky"} pod/mimo Celkem (${kc(m.mimoSum)}), v appce je ukazuju zvlášť: řádek ${m.outside.join(", ")}` : "",
+          m.mimoSum ? `osobní / mimo firmu ${kc(m.mimoSum)}` : "",
+          m.outside.length ? `z toho ${kc(m.betweenSum)} jsou řádky nad Celkem, které součet nebere (${esc(m.betweenText.join("; "))})` : "",
           m.headerIn ? "součet v tabulce začíná hlavičkou" : "",
           diff && m.formula ? `vzorec Celkem: ${esc(m.formula)}` : "",
         ].filter(Boolean).join(" · ");
@@ -131,7 +132,7 @@ export async function handleGoogleClick(e, rerender) {
           : m.neresit ? `<br><small class="muted">neřešíš</small> <button class="btn ghost small" data-g="neresit" data-month="${m.month}" data-on="0">vrátit</button>`
             : `<br><span class="hrow wrap mt">${m.fixable ? `<button class="btn sec small" data-g="fix" data-fix="${m.month}">opravit</button>` : ""}<button class="btn ghost small" data-g="neresit" data-month="${m.month}" data-on="1">neřešit</button></span>`;
         const dot = problem && !m.neresit ? ` <span class="dot pend"></span>` : "";
-        return `<div><span>${esc(m.title)}</span><b>${kc(m.sum)}${dot}<br><small class="muted">${extra}</small>${acts}</b></div>`;
+        return `<div><span>${esc(m.title)}</span><b>firemní ${kc(m.sum)}${dot}<br><small class="muted">${extra}</small>${acts}</b></div>`;
       }).join("");
       el.innerHTML = h`<div class="facts flat mt">${lines || `<div><span>měsíční listy</span><b>žádné nenalezeny</b></div>`}</div>
         ${d.other.length ? `<p class="muted small mt">ostatní listy (appka je nečte jako měsíce): ${esc(d.other.join(", "))}</p>` : ""}`;
