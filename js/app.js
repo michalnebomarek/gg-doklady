@@ -49,7 +49,7 @@ async function viewDoklady(month) {
           <span><span class="dot pokladna"></span>pokladna <b class="num">${f.kc(t.pokladna)}</b></span>
         </div>
       </div>
-      ${fakturyHtml(faktury)}
+      ${fakturyHtml(faktury, bal)}
       ${await kontrolaLine(month)}
       ${gaps.length ? `<p class="alert"><span class="dot pend"></span>v číslování chybí ${gaps.join(", ")}</p>` : ""}
       ${dupNums.length ? `<p class="alert err"><span class="dot karta"></span>stejné číslo má víc dokladů: ${dupNums.join(", ")}</p>` : ""}
@@ -972,7 +972,7 @@ async function viewPrehled() {
   const prijmyTotal = masterIncomeTotal(mi) + prijmyAll.reduce((a, p) => a + Number(p.kolik), 0);
   $view.innerHTML = h`<main>
     <h1 class="title">přehled</h1>
-    ${fakturyHtml(faktury)}
+    ${fakturyHtml(faktury, bal)}
     ${ocekavaneHtml(ocekavane)}
     ${balanceHtml(bal)}
     <h2 class="block-h">náklady</h2>
@@ -1105,7 +1105,7 @@ async function viewOcekavany(id) {
 }
 
 /** Faktury, které čekají na zaplacení (nahoře na přehledu a v dokladech). */
-function fakturyHtml(list) {
+function fakturyHtml(list, bal = null) {
   if (!list?.length) return "";
   const today = f.today();
   const total = list.reduce((a, x) => a + Number(x.kolik || 0), 0);
@@ -1116,7 +1116,9 @@ function fakturyHtml(list) {
         <div class="t"><div class="name">${esc(x.co)}</div>
           <div class="meta">${days <= 3 ? `<span class="dot pend"></span><b>${dueText(days)}</b>` : dueText(days)} · splatnost ${f.dateShort(x.splatnost)}</div></div>
         <div class="r">${f.kc(x.kolik)}${x.eur ? `<small>${f.eur(x.eur)}</small>` : ""}</div></a>`;
-    }).join("")}</div>`;
+    }).join("")}</div>
+    <div class="due-sum"><div class="hrow"><span>celkem k zaplacení</span><b class="num">${f.kc(total)}</b></div>
+      ${bal ? `<div class="hrow small muted"><span>na účtu po zaplacení</span><span class="num">${f.kc(Math.round((bal.kolik - total) * 100) / 100)}</span></div>` : ""}</div>`;
 }
 
 async function viewVyrovnani() {
