@@ -84,11 +84,11 @@ export function reconcile(txs, { doklady = [], prijmy = [], zapujcky = [], resol
   const used = new Set();
   const pending = [];
 
-  // 1) ručně vyřešené platby (poplatek banky apod.)
+  // 1) platby označené „nezapisovat“ se párují taky: když k nim existuje doklad, doklad vyhrává
+  const ignored = new Set();
   for (const tx of txs) {
-    const r = resolved[tx.id];
-    if (r?.type === "ignore") matched.push({ tx, kind: "ignore", item: r, dateDiff: 0, amountDiff: 0 });
-    else pending.push(tx);
+    if (resolved[tx.id]?.type === "ignore") ignored.add(tx.id);
+    pending.push(tx);
   }
 
   // kandidáti: co může odpovídat odchozí / příchozí platbě
@@ -122,7 +122,8 @@ export function reconcile(txs, { doklady = [], prijmy = [], zapujcky = [], resol
       if (s != null) pairs.push({ tx, c, s });
     }
   }
-  pairs.sort((a, b) => a.s - b.s);
+  // při stejné shodě dostanou doklad nejdřív platby, které nejsou označené „nezapisovat“
+  pairs.sort((a, b) => a.s - b.s || (ignored.has(a.tx.id) ? 1 : 0) - (ignored.has(b.tx.id) ? 1 : 0));
   const txDone = new Set();
   for (const { tx, c } of pairs) {
     if (txDone.has(tx.id) || used.has(c.key)) continue;
@@ -131,6 +132,7 @@ export function reconcile(txs, { doklady = [], prijmy = [], zapujcky = [], resol
     matched.push({ tx, kind: c.kind, item: c.item, key: c.key, dateDiff: days(tx.date, c.date), amountDiff: Math.round((Math.abs(tx.amount) - c.amount) * 100) / 100 });
   }
 
+  for (const tx of pending) if (!txDone.has(tx.id) && ignored.has(tx.id)) { txDone.add(tx.id); matched.push({ tx, kind: "ignore", item: resolved[tx.id], dateDiff: 0, amountDiff: 0 }); }
   const unmatchedTx = pending.filter((t) => !txDone.has(t.id));
   const inPeriod = (date) => !period || (date >= period.from && date <= period.to);
   const missingInBank = outgoing

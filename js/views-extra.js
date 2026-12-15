@@ -115,7 +115,7 @@ export async function viewKontrola(month) {
   const issues = c.res ? c.res.unmatchedTx : [];
   const out = issues.filter((t) => t.amount < 0);
   const inc = issues.filter((t) => t.amount > 0);
-  const ignored = c.st ? c.st.txs.filter((t) => c.resolved[t.id]?.type === "ignore") : [];
+  const ignored = c.res ? c.res.matched.filter((m) => m.kind === "ignore").map((m) => m.tx) : [];
   // vydané faktury, na které čekáme: platby z výpisu, které k nim sedí
   const expMatches = matchExpected(inc, await store.ocekavane());
   const expByTx = new Map(expMatches.map((m) => [m.tx.id, m.exp]));

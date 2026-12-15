@@ -175,3 +175,16 @@ test("výpis: CSV z Monety (vymyšlená data)", () => {
   assert.deepEqual([st.txs[0].date, st.txs[0].amount, st.txs[0].name], ["2026-12-02", -120.5, "TESTOVACI KAVARNA PRAHA"]);
   assert.deepEqual([st.txs[1].date, st.txs[1].amount, st.txs[1].name, st.txs[1].vs], ["2026-12-05", 10000, "Testovací Klient s.r.o.", "2026101"]);
 });
+
+test("platba označená „nezapisovat“ se spáruje s dokladem, když existuje", () => {
+  const txs = [{ id: "t1", date: "2026-12-14", amount: -3239.97, vs: "2606006", name: "OKAMŽITÁ ÚHRADA" }, { id: "t2", date: "2026-12-14", amount: -50, name: "x" }];
+  const doklady = [{ id: "d3", uhrada: "karta", kolik: 3239.97, kdy: "2026-12-15", co: "Tapety", num: 3 }];
+  const resolved = { t1: { type: "ignore", label: "bez dokladu" }, t2: { type: "ignore", label: "nezapisovat" } };
+  const r = reconcile(txs, { doklady, resolved });
+  const m = r.matched.find((x) => x.tx.id === "t1");
+  assert.equal(m.kind, "doklad");
+  assert.equal(m.dateDiff, -1); // nabídne datum podle banky
+  assert.equal(r.matched.find((x) => x.tx.id === "t2").kind, "ignore");
+  assert.equal(r.missingInBank.length, 0);
+  assert.equal(r.unmatchedTx.length, 0);
+});
