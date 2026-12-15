@@ -6,7 +6,7 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 - Data smí proudit **jen mezi zařízením uživatele a jeho Google Diskem / Sheets**. Žádný backend, žádné externí API (ani AI/OCR, ani Claude API), žádná analytika, žádné CDN ani externí fonty za běhu. `index.html` má CSP, která kromě vlastních souborů povoluje jen domény Googlu (přihlášení, Picker, Drive, Sheets). Nic dalšího tam nepřidávej.
 - **Claude nečte skutečná data** (doklady, tabulku, Disk). Jen vymyšlená testovací data.
 - **Repozitář je veřejný.** Žádné Client ID, API klíče, tokeny ani ID složek v kódu. Michal je vyplní v appce (Nastavení), uloží se jen v jeho prohlížeči.
-- Nic na Disku nemaž ani nepřepisuj. Appka jen přidává (soubory i řádky). Výjimky (odsouhlasené): prostý součet `Celkem` v měsíčním listu, datum platby po potvrzené opravě podle výpisu (Michal o to požádal), číslo dokladu se stane proklikem po dodatečném přidání souboru, list `Přehled`, který appka celý generuje, a na Michalovu žádost (2026-12-15) **smazání dokladu nahraného appkou** po dvojím potvrzení: soubory do koše na Disku (obnovitelné), řádek z listu pryč, další doklady appky v měsíci se přečíslují. Řádky zapsané ručně appka nemaže.
+- Nic na Disku nemaž ani nepřepisuj. Appka jen přidává (soubory i řádky). Výjimky (odsouhlasené): prostý součet `Celkem` v měsíčním listu, datum platby po potvrzené opravě podle výpisu (Michal o to požádal), číslo dokladu se stane proklikem po dodatečném přidání souboru, list `Přehled`, který appka celý generuje, a na Michalovu žádost (2026-12-15) **smazání dokladu nahraného appkou** po dvojím potvrzení: soubory do koše na Disku (obnovitelné), řádek z listu pryč, další doklady appky v měsíci se přečíslují. Řádky zapsané ručně appka nemaže. Na Michalovu žádost (2026-12-15) **faktury k zaplacení**: po zaplacení se soubor appky přesune ze složky `K zaplacení` do měsíce a přejmenuje, faktura dostane číslo podle data zaplacení a doklady appky s pozdějším datem se posunou o jedno (soubory i číslo v listu). Ručně zapsané řádky se nikdy nepřečíslují (faktura pak dostane další volné číslo).
 - Když něco z toho nejde dodržet, zastav se a zeptej se.
 
 ## Rozhodnutí (přebíjí docs/ZADANI.md)
@@ -26,6 +26,8 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 - `js/google.js` – přihlášení (GIS token, scope jen `drive.file`), Picker, Drive a Sheets API. `js/sheet-logic.js` – měsíční list (testy).
 - Google: deník appky je skrytý list `_appka` (jen se přidává, při startu se z něj složí stav). Listy appky: Kategorie, Akce, Příjmy, Zápůjčky, Pokladna, Přehled. Vzorce píšou oddělovač podle locale tabulky (cs = `;`).
 - `js/bank.js` – výpis GPC a párování. `js/qr.js` – QR Platba (jsQR, PDF.js ve `vendor/`). `js/photo.js` – ořez a PDF z fotek.
+- `extension/` – rozšíření do Chromu pro Gmail: najde přílohy otevřeného e-mailu a předá vybranou appce (chrome.storage → content script v appce → postMessage). Samo nic neukládá na Disk ani do tabulky a nikam jinam nic neposílá.
+- Faktury k zaplacení: deník `faktura`, list „K zaplacení“ (viditelný), složka `K zaplacení`. Logika čísla `numberByDate` v `js/logic.js`.
 - `sw.js` – offline cache jen souborů appky. Při vydání zvedni verzi v `sw.js` i `js/version.js`.
 - `docs/` – původní zadání (ZADANI.md, DESIGN.md, ui-reference.html) a plán (PLAN.md).
 

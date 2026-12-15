@@ -1,4 +1,5 @@
 /* gg doklady – vzhled. Klidný, minimalistický, barvy jen jako akcent. */
+[hidden] { display: none !important; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--c-bg); color: var(--c-text); font-family: var(--font); font-weight: 400; font-size: var(--fs-md);
@@ -236,3 +237,4 @@ body.no-scroll { overflow: hidden; }
 
 .steps { padding-left: 20px; font-size: var(--fs-sm); line-height: 1.5; }
 .steps li { margin-bottom: 6px; }
+.block-h { font-size: var(--fs-md); font-weight: 600; margin: var(--sp-5) 0 var(--sp-3); }

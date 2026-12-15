@@ -11,7 +11,7 @@
 import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
-import { learn, monthOf, nextNumber } from "./logic.js";
+import { learn, monthOf, nextNumber, numberByDate } from "./logic.js";
 import { cellDate, findLayout, fstr, nextFromRows, parseMasterIncome, parseMasterMonths, personMatch, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
 
 const LOG = "_appka";
@@ -43,7 +43,9 @@ const APP_SHEETS = {
   "Příjmy": [["měsíc", "co", "kolik", "kdy", "akce", "poznámka", "soubor"]],
   "Zápůjčky": [["typ", "kdo", "kolik", "kdy", "poznámka", "smlouva"]],
   Pokladna: [["měsíc", "č.", "co", "kolik", "kdo platil", "kdy", "", "kdo", "firma dluží"]],
+  "K zaplacení": [["splatnost", "co", "kolik", "EUR", "kategorie", "akce", "poznámka", "soubor", "zaplaceno", "doklad", "id"]],
 };
+const VISIBLE = ["Přehled", "Zápůjčky", "K zaplacení"];
 
 export class GoogleStore {
   constructor() {
@@ -69,6 +71,7 @@ export class GoogleStore {
     await this.loadLists();
     try { await this.rebuildPrehled(); } catch (e) { this.warnings.push(`přehled se nepodařilo obnovit: ${e.message}`); }
     try { await this.styleZapujcky(); } catch (e) { this.warnings.push(`list Zápůjčky se nepodařilo upravit: ${e.message}`); }
+    try { await this.styleKZaplaceni(); } catch (e) { this.warnings.push(`list K zaplacení se nepodařilo upravit: ${e.message}`); }
     try { await this.migrateCategoryToG(); } catch (e) { this.warnings.push(`přesun kategorií do sloupce G se nepovedl: ${e.message}`); }
     return this;
   }
@@ -83,7 +86,7 @@ export class GoogleStore {
     this.names = {};
     const all = [...Object.keys(APP_SHEETS), "Přehled"];
     const present = all.filter((t) => this.sheets.has(t));
-    const heads = await G.batchGet(this.sid, present.map((t) => G.rng(t, "A1:I1")), "FORMATTED_VALUE");
+    const heads = await G.batchGet(this.sid, present.map((t) => G.rng(t, "A1:Z1")), "FORMATTED_VALUE");
     present.forEach((t, i) => {
       const got = (heads[i][0] || []).map((v) => String(v).trim());
       const mine = t === "Přehled" ? ["náklady podle kategorií", "přehled nákladů a příjmů"].includes(got[0])
@@ -107,7 +110,7 @@ export class GoogleStore {
 
   async loadLog() {
     const rows = await G.getValues(this.sid, G.rng(LOG, "A2:D"));
-    const db = { doklady: [], prijmy: [], zapujcky: [], people: ["Michal", "Martin", "Václav"], learnedCat: {}, learnedAkce: {}, folders: {}, vypisy: {}, vyreseno: {}, proplaceno: [], uzaverky: {}, neresit: {}, zapImport: {} };
+    const db = { doklady: [], prijmy: [], zapujcky: [], people: ["Michal", "Martin", "Václav"], learnedCat: {}, learnedAkce: {}, folders: {}, vypisy: {}, vyreseno: {}, proplaceno: [], uzaverky: {}, neresit: {}, zapImport: {}, faktury: [] };
     const parts = new Map();
     for (const [, kind, id, json] of rows) {
       let data;
@@ -130,6 +133,8 @@ export class GoogleStore {
       case "doklad": upsert(db.doklady, { ...data, id }); break;
       case "smazano": db.doklady = db.doklady.filter((x) => x.id !== id); break;
       case "prijem": upsert(db.prijmy, { ...data, id }); break;
+      case "faktura": upsert(db.faktury, { ...data, id }); break;
+      case "fakturaSmazana": db.faktury = db.faktury.filter((x) => x.id !== id); break;
       case "zapujcka": upsert(db.zapujcky, { ...data, id }); break;
       case "slozky": db.folders[id] = data; break;
       case "vypis": db.vypisy[id] = data; break;
@@ -427,7 +432,7 @@ export class GoogleStore {
     const requests = [];
     mine.forEach((t, i) => {
       const p = this.sheets.get(t);
-      const hidden = t !== this.N("Přehled") && t !== this.N("Zápůjčky");
+      const hidden = !VISIBLE.some((v) => this.N(v) === t);
       const index = total - mine.length + i;
       if (p.index !== index || !!p.hidden !== hidden) {
         requests.push({ updateSheetProperties: { properties: { sheetId: p.sheetId, index: total, hidden }, fields: "index,hidden" } });
@@ -564,7 +569,7 @@ export class GoogleStore {
     return full;
   }
 
-  async writeRow(month, d) {
+  async writeRow(month, d, opts = {}) {
     const title = await this.ensureMonthSheet(month);
     const { layout, rows } = await this.sheetRows(month, true);
     if (!layout || !layout.total) throw new Error(`v listu „${title}“ jsem nenašel hlavičku „fa“ nebo řádek „Celkem“. nic jsem nezapsal.`);
@@ -576,11 +581,17 @@ export class GoogleStore {
     let at = layout.totalRow; // 0-based index vloženého řádku
     let start = layout.headerRow + 2;
     const ranges = layout.sumRanges;
+    let end = null; // poslední řádek součtu po vložení (1-based)
     if (!d.osobni && ranges && ranges.length === 1 && ranges[0][0] > layout.headerRow + 1) {
       start = ranges[0][0];
       if (ranges[0][1] < layout.totalRow) at = ranges[0][1];
+      end = ranges[0][1] + 1;
+      // zaplacená faktura se řadí podle čísla: před řádek dokladu, který teď má číslo o jedno vyšší
+      const next = opts.before != null && rows.find((r) => r.num === Number(opts.before) && !r.mimo);
+      if (next && next.row + 1 >= start && next.row + 1 <= ranges[0][1]) at = next.row;
     }
     const row1 = at + 1;
+    if (end == null || end < row1) end = row1;
     const totalRow1 = layout.totalRow + 2; // Celkem bude o řádek níž
     // přečti součet předem: po vložení řádku ho opravíme jen když je to prostý SUM ve sloupci C
     const before = (await G.getFormulas(this.sid, G.rng(title, `C${layout.totalRow + 1}`)))[0]?.[0];
@@ -606,7 +617,7 @@ export class GoogleStore {
     if (d.osobni) {
       // osobní řádek do součtu nepatří; prostý SUM končí nad ním, takže se nic neopravuje
     } else if (SIMPLE_SUM.test(String(before ?? "")) || before === 0 || before === "0") {
-      await G.updateValues(this.sid, G.rng(title, `C${totalRow1}`), [[`=SUM(C${start}:C${row1})`]]);
+      await G.updateValues(this.sid, G.rng(title, `C${totalRow1}`), [[`=SUM(C${start}:C${end})`]]);
     } else if (before !== undefined && before !== "") {
       this.warnings.push(`součet „Celkem“ v listu „${title}“ není obyčejný SUM, nový řádek do něj možná nepočítá. zkontroluj ho prosím.`);
     }
@@ -653,21 +664,25 @@ export class GoogleStore {
     const ownNums = new Set(own.map((x) => Number(x.num)));
     const foreign = rows.filter((x) => x.num > n && !ownNums.has(x.num));
     if (foreign.length) { this.warnings.push(`čísla za ${n} jsou i v řádcích zapsaných ručně, nepřečísloval jsem je`); return; }
-    for (const d of own) {
-      const nn = Number(d.num) - 1;
-      const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(nn).padStart(2, "0")}`;
-      const files = [];
-      for (const f of d.files || []) {
-        const name = String(f.name).replace(from, to);
-        if (f.id && name !== f.name) { try { await G.renameFile(f.id, name); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přejmenovat: ${e.message}`); } }
-        files.push({ ...f, name });
-      }
-      const { r, title } = await this.findOwnRow(d);
-      const upd = { ...d, num: nn, files };
-      if (r) await G.updateValues(this.sid, G.rng(title, `A${r.row + 1}`), [[rowValues(upd, files[0]?.url, this.S)[0]]]);
-      await this.log("doklad", d.id, { num: nn, files });
-      this.monthCache.delete(month);
+    for (const d of own) await this.setNumber(d, Number(d.num) - 1);
+  }
+
+  /** Nové číslo dokladu appky: přejmenuje jeho soubory (RRRR-MM_NN…) a opraví číslo v listu. Nic nemaže. */
+  async setNumber(d, nn) {
+    const month = d.month;
+    const { r, title } = await this.findOwnRow(d); // řádek hledáme ještě podle starého čísla
+    const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(nn).padStart(2, "0")}`;
+    const files = [];
+    for (const f of d.files || []) {
+      const name = String(f.name).startsWith(from) ? to + String(f.name).slice(from.length) : f.name;
+      if (f.id && name !== f.name) { try { await G.renameFile(f.id, name); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přejmenovat: ${e.message}`); } }
+      files.push({ ...f, name });
     }
+    const upd = { ...d, num: nn, files };
+    if (r) await G.updateValues(this.sid, G.rng(title, `A${r.row + 1}`), [[rowValues(upd, files[0]?.url, this.S)[0]]]);
+    else this.warnings.push(`doklad ${d.num} (${d.co}) jsem v listu nenašel, číslo jsem změnil jen u souborů`);
+    await this.log("doklad", d.id, { num: nn, files });
+    this.monthCache.delete(month);
   }
 
   /** Smaže jeden soubor dokladu (do koše na Disku). Když to byl hlavní, odkaz v listu vede na další soubor. */
@@ -712,6 +727,148 @@ export class GoogleStore {
     await this.log("doklad", id, { kdy, kdyPuvodne: d.kdyPuvodne || d.kdy });
     this.monthCache.delete(d.month);
     return this.db.doklady.find((x) => x.id === id);
+  }
+
+  // ---------- faktury k zaplacení ----------
+  // Faktura, která ještě není zaplacená: soubor do <Účetnictví>/K zaplacení, řádek do listu „K zaplacení“.
+  // Do měsíčního listu (a do součtu Celkem) jde až po zaplacení, s číslem podle data zaplacení.
+
+  async faktury() {
+    return [...this.db.faktury].filter((x) => !x.zaplaceno).sort((a, b) => (a.splatnost < b.splatnost ? -1 : 1));
+  }
+
+  async faktura(id) {
+    return this.db.faktury.find((x) => x.id === id) || null;
+  }
+
+  async unpaidFolder() {
+    const cur = this.db.folders["k-zaplaceni"];
+    if (cur?.id) return cur.id;
+    const f = await G.ensureFolder("K zaplacení", this.cfg.rootFolderId);
+    await this.log("slozky", "k-zaplaceni", { id: f.id });
+    return f.id;
+  }
+
+  /** Řádek faktury v listu K zaplacení (podle id ve sloupci K). */
+  async fakturaRow(id) {
+    const t = this.N("K zaplacení");
+    const ids = await G.getValues(this.sid, G.rng(t, "K1:K"));
+    const i = ids.findIndex((r) => String(r?.[0] ?? "") === id);
+    return i >= 0 ? i + 1 : null;
+  }
+
+  async addFaktura(x) {
+    const { blobs = [], ...rec } = x;
+    const folderId = await this.unpaidFolder();
+    const files = [];
+    for (let i = 0; i < blobs.length; i++) {
+      const up = await G.uploadFile(blobs[i], rec.files[i].name, folderId);
+      files.push({ ...rec.files[i], name: up.name, id: up.id, url: up.webViewLink, folder: folderId });
+    }
+    const id = `f-${Date.now()}`;
+    const full = { ...rec, files, id };
+    await G.appendValues(this.sid, G.rng(this.N("K zaplacení"), "A:K"), [[
+      rec.splatnost, rec.co, rec.kolik, rec.eur ?? "", rec.kategorie || "", rec.akce || "", rec.pozn || "",
+      files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", "", "", id,
+    ]]);
+    await this.log("faktura", id, stripThumbs(full));
+    return full;
+  }
+
+  /**
+   * Faktura je zaplacená: dostane číslo podle data zaplacení (doklady appky s pozdějším datem se
+   * posunou o jedno), soubory se přesunou do měsíce Karta/Pokladna a přejmenují, řádek jde do měsíčního listu.
+   * Pořadí kroků je takové, aby se při chybě nic neztratilo: nejdřív posun čísel, pak soubor, pak řádek.
+   */
+  async payFaktura(id, pay) {
+    const fa = this.db.faktury.find((x) => x.id === id);
+    if (!fa) throw new Error("faktura nenalezena");
+    if (fa.zaplaceno) throw new Error("tahle faktura už je zaplacená");
+    const month = monthOf(pay.kdy);
+    if (this.db.uzaverky[month]) this.warnings.push(`${monthLabel(month)} už byl připravený pro účetní. faktura do něj přibyla, dej jí vědět.`);
+    const folders = await this.ensureMonthFolders(month);
+    await this.ensureMonthSheet(month);
+    const { rows } = await this.sheetRows(month, true);
+    const own = this.db.doklady.filter((d) => d.month === month);
+    const isOwn = (r) => own.some((d) => Number(d.num) === r.num);
+    const plan = numberByDate(rows.map((r) => ({ num: r.num, kdy: r.kdy, own: isOwn(r) })), pay.kdy);
+    const num = plan.num;
+    const moved = [];
+    for (const n of plan.shift) {
+      const d = this.db.doklady.find((x) => x.month === month && Number(x.num) === n);
+      if (d) { await this.setNumber(d, n + 1); moved.push([n, n + 1]); }
+    }
+    const uhrada = pay.uhrada === "pokladna" ? "pokladna" : "karta";
+    const folderId = uhrada === "pokladna" ? folders.pokladna : folders.karta;
+    const files = [];
+    for (const [i, f] of (fa.files || []).entries()) {
+      const ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() || "pdf";
+      const name = `${month}_${String(num).padStart(2, "0")}${i ? `_${f.suffix || `soubor ${i + 1}`}` : ""}.${ext}`;
+      if (f.id) {
+        try { const res = await G.moveFile(f.id, name, folderId, f.folder); files.push({ ...f, name: res.name, url: res.webViewLink || f.url, folder: folderId }); continue; }
+        catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přesunout: ${e.message}. zůstal ve složce K zaplacení.`); }
+      }
+      files.push(f);
+    }
+    const dId = `g-${Date.now()}`;
+    const { id: _faId, splatnost, zaplaceno, ...base } = fa;
+    const full = {
+      ...base, num, kdy: pay.kdy, kolik: pay.kolik ?? fa.kolik, uhrada, platil: uhrada === "pokladna" ? pay.platil || null : null,
+      files, month, id: dId, faktura: { id, splatnost },
+      ...(fa.osobni ? { osobni: true, mimo: true } : {}),
+    };
+    try {
+      await this.writeRow(month, full, { before: plan.shift.length ? num + 1 : null });
+    } catch (e) {
+      // čísla i soubory už jsou hotové, deník to ví; řádek chybí -> ať to Michal ví
+      await this.log("doklad", dId, stripThumbs(full));
+      await this.log("faktura", id, { zaplaceno: pay.kdy, doklad: dId, num, month });
+      throw new Error(`soubor je přesunutý a doklad má číslo ${num}, ale řádek do listu se nezapsal: ${e.message}`);
+    }
+    if (uhrada === "pokladna" && !full.osobni) {
+      await G.appendValues(this.sid, G.rng(this.N("Pokladna"), "A:F"), [[monthLabel(month), num, full.co, full.kolik, full.platil || "", pay.kdy]]);
+    }
+    await this.log("doklad", dId, stripThumbs(full));
+    await this.log("faktura", id, { zaplaceno: pay.kdy, doklad: dId, num, month });
+    try {
+      const r = await this.fakturaRow(id);
+      if (r) await G.updateValues(this.sid, G.rng(this.N("K zaplacení"), `H${r}:J${r}`), [[
+        files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", pay.kdy, `${monthLabel(month)} č. ${num}`,
+      ]]);
+    } catch (e) { this.warnings.push(`v listu K zaplacení se nepodařilo označit zaplacení: ${e.message}`); }
+    try { await this.rebuildPrehled(); } catch { /* nevadí */ }
+    return { doklad: full, moved };
+  }
+
+  /** Smazání nezaplacené faktury nahrané omylem (dvojí potvrzení v appce): soubory do koše, v listu „smazáno“. */
+  async deleteFaktura(id) {
+    const fa = this.db.faktury.find((x) => x.id === id);
+    if (!fa) throw new Error("faktura nenalezena");
+    if (fa.zaplaceno) throw new Error("zaplacená faktura je už doklad, smaž ji tam");
+    for (const f of fa.files || []) if (f.id) { try { await G.trashFile(f.id); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo dát do koše: ${e.message}`); } }
+    const r = await this.fakturaRow(id);
+    if (r) await G.updateValues(this.sid, G.rng(this.N("K zaplacení"), `I${r}`), [["smazáno"]]);
+    await this.log("fakturaSmazana", id, {});
+  }
+
+  async styleKZaplaceni() {
+    const p = this.sheets.get(this.N("K zaplacení"));
+    if (!p) return;
+    const R = (r0, r1, c0, c1) => ({ sheetId: p.sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
+    const ink = { red: 0.13, green: 0.13, blue: 0.13 };
+    const grey = { red: 0.6, green: 0.6, blue: 0.6 };
+    await G.batchUpdate(this.sid, [
+      { repeatCell: { range: R(0, 1, 0, 10), cell: { userEnteredFormat: { backgroundColor: YELLOW3, textFormat: { bold: true, foregroundColor: ink } } }, fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat" } },
+      { repeatCell: { range: R(1, 2000, 0, 1), cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(1, 2000, 2, 3), cell: { userEnteredFormat: { numberFormat: KC } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(1, 2000, 3, 4), cell: { userEnteredFormat: { numberFormat: EUR_FMT } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(1, 2000, 7, 8), cell: { userEnteredFormat: { textFormat: LINK_TEXT } }, fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } },
+      { repeatCell: { range: R(1, 2000, 8, 9), cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
+      { repeatCell: { range: R(0, 2000, 10, 11), cell: { userEnteredFormat: { textFormat: { foregroundColor: grey, fontSize: 8 } } }, fields: "userEnteredFormat.textFormat" } },
+      { updateSheetProperties: { properties: { sheetId: p.sheetId, gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } },
+      { updateDimensionProperties: { range: { sheetId: p.sheetId, dimension: "COLUMNS", startIndex: 1, endIndex: 2 }, properties: { pixelSize: 240 }, fields: "pixelSize" } },
+      { updateDimensionProperties: { range: { sheetId: p.sheetId, dimension: "COLUMNS", startIndex: 7, endIndex: 8 }, properties: { pixelSize: 220 }, fields: "pixelSize" } },
+    ]);
   }
 
   // ---------- příjmy, zápůjčky ----------

@@ -4,7 +4,7 @@
 
 import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { demoData } from "./demo-data.js";
-import { learn, monthOf, nextNumber } from "./logic.js";
+import { learn, monthOf, nextNumber, numberByDate } from "./logic.js";
 
 const KEY = "gg-doklady-demo-v3";
 
@@ -109,6 +109,52 @@ export class DemoStore {
     d.files = (d.files || []).filter((f, i) => (f.id ?? String(i)) !== fileId);
     this.save();
     return d;
+  }
+
+  // ---- faktury k zaplacení
+
+  async faktury() {
+    return (this.db.faktury || []).filter((x) => !x.zaplaceno).sort((a, b) => (a.splatnost < b.splatnost ? -1 : 1));
+  }
+
+  async faktura(id) {
+    return (this.db.faktury || []).find((x) => x.id === id) || null;
+  }
+
+  async addFaktura(x) {
+    const { blobs, ...rec } = x;
+    const full = { ...rec, id: `local-f-${Date.now()}` };
+    (this.db.faktury ||= []).push(full);
+    this.save();
+    return full;
+  }
+
+  async payFaktura(id, pay) {
+    const fa = (this.db.faktury || []).find((x) => x.id === id);
+    if (!fa || fa.zaplaceno) throw new Error("faktura nenalezena");
+    const month = monthOf(pay.kdy);
+    const inMonth = this.db.doklady.filter((d) => d.month === month);
+    const plan = numberByDate(inMonth.map((d) => ({ num: d.num, kdy: d.kdy, own: true })), pay.kdy);
+    const moved = [];
+    for (const n of plan.shift) {
+      const d = inMonth.find((x) => Number(x.num) === n);
+      const from = `${month}_${String(n).padStart(2, "0")}`, to = `${month}_${String(n + 1).padStart(2, "0")}`;
+      d.num = n + 1;
+      d.files = (d.files || []).map((f) => ({ ...f, name: String(f.name).replace(from, to) }));
+      moved.push([n, n + 1]);
+    }
+    const files = (fa.files || []).map((f, i) => ({ ...f, name: `${month}_${String(plan.num).padStart(2, "0")}${i ? `_soubor ${i + 1}` : ""}.${/\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1] || "pdf"}` }));
+    const { id: _x, splatnost, ...base } = fa;
+    const rec = { ...base, num: plan.num, kdy: pay.kdy, kolik: pay.kolik ?? fa.kolik, uhrada: pay.uhrada, platil: pay.uhrada === "pokladna" ? pay.platil : null, files, month, id: `local-${Date.now()}`, faktura: { id, splatnost } };
+    this.db.doklady.push(rec);
+    Object.assign(fa, { zaplaceno: pay.kdy, doklad: rec.id, num: plan.num, month });
+    this.save();
+    return { doklad: rec, moved };
+  }
+
+  async deleteFaktura(id) {
+    this.db.faktury = (this.db.faktury || []).filter((x) => x.id !== id);
+    this.save();
   }
 
   async addPrijem(p0) {

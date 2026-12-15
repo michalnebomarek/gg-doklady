@@ -99,3 +99,40 @@ test("název měsíční složky", () => {
   assert.equal(F.folderName("2026-11"), "2611_Listopad");
   assert.equal(F.folderName("2027-01"), "2701_Leden");
 });
+
+test("faktura k zaplacení: dny do splatnosti", () => {
+  assert.equal(L.daysUntil("2026-12-24", "2026-12-15"), 9);
+  assert.equal(L.daysUntil("2027-01-02", "2026-12-30"), 3);
+  assert.equal(L.daysUntil("2026-12-10", "2026-12-15"), -5);
+  assert.equal(L.dueText(0), "splatná dnes");
+  assert.equal(L.dueText(1), "zaplatit zítra");
+  assert.equal(L.dueText(3), "zaplatit za 3 dny");
+  assert.equal(L.dueText(9), "zaplatit za 9 dní");
+  assert.equal(L.dueText(-1), "1 den po splatnosti");
+  assert.equal(L.dueText(-2), "2 dny po splatnosti");
+});
+
+test("faktura k zaplacení: číslo podle data zaplacení", () => {
+  // Michalův příklad: přišla 10., do 24. přišly 2 další doklady, zaplaceno 24. -> číslo 3, nic se nepřejmenuje
+  const rows = [{ num: 1, kdy: "2026-12-12", own: true }, { num: 2, kdy: "2026-12-20", own: true }];
+  assert.deepEqual(L.numberByDate(rows, "2026-12-24"), { num: 3, shift: [] });
+  // zaplaceno 15., ale označeno až po dokladu z 20. -> dostane 2, doklad z 20. se posune na 3
+  assert.deepEqual(L.numberByDate(rows, "2026-12-15"), { num: 2, shift: [2] });
+  assert.deepEqual(L.numberByDate(rows, "2026-12-01"), { num: 1, shift: [2, 1] });
+  // stejný den = až za existující doklady
+  assert.deepEqual(L.numberByDate(rows, "2026-12-20"), { num: 3, shift: [] });
+  // ručně zapsaný řádek za ním se nepřečíslovává -> další volné číslo
+  const manual = [{ num: 1, kdy: "2026-12-12", own: true }, { num: 2, kdy: "2026-12-20", own: false }];
+  assert.deepEqual(L.numberByDate(manual, "2026-12-15"), { num: 3, shift: [], manual: true });
+  assert.deepEqual(L.numberByDate([], "2026-12-15"), { num: 1, shift: [] });
+  // řádky bez čísla se ignorují
+  assert.deepEqual(L.numberByDate([{ num: null, kdy: "2026-12-30", own: false }], "2026-12-15"), { num: 1, shift: [] });
+});
+
+test("faktura k zaplacení: název souboru", () => {
+  assert.equal(L.unpaidFileName("2026-12-24", "Shoptet / předplatné", "pdf"), "k zaplacení 2026-12-24 Shoptet předplatné.pdf");
+});
+
+test("faktura k zaplacení: název bez tečky na konci", () => {
+  assert.equal(L.unpaidFileName("2026-12-20", "Hosting s.r.o.", "pdf"), "k zaplacení 2026-12-20 Hosting s.r.o.pdf");
+});

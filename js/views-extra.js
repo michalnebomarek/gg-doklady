@@ -27,8 +27,21 @@ export async function pendingPayments(month) {
 }
 
 /** Akce "jiné…" u platby bez dokladu. */
-export function otherPaymentActions(tx, after) {
+export async function otherPaymentActions(tx, after) {
+  // platba z výpisu může být faktura, která čekala na zaplacení
+  const amount = Math.abs(tx.amount);
+  const faktury = (await store.faktury()).sort((x, y) => Math.abs(x.kolik - amount) - Math.abs(y.kolik - amount));
   showSheet([
+    ...faktury.slice(0, 3).map((fa) => ({
+      label: `zaplacená faktura: ${fa.co} (${f.kc(fa.kolik)})`,
+      act: async () => {
+        try {
+          const res = await store.payFaktura(fa.id, { kdy: tx.date, kolik: amount, uhrada: "karta" });
+          toast(`zaplaceno: doklad č. ${res.doklad.num}`);
+        } catch (e) { toast(e.message); }
+        after();
+      },
+    })),
     { label: "výběr hotovosti z karty", act: async () => { await addVyber(Math.abs(tx.amount), tx.date, ""); after(); } },
     { label: "poplatek banky (doklad je výpis)", act: async () => { await store.resolve(tx.id, { type: "ignore", label: "poplatek banky" }); after(); } },
     { label: "vrácení zápůjčky", act: () => (location.hash = "#/zapujcky") },

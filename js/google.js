@@ -310,6 +310,12 @@ export async function renameFile(fileId, name) {
   return api(`${DRIVE}/files/${encodeURIComponent(fileId)}?fields=id,name,webViewLink`, { method: "PATCH", body: { name } });
 }
 
+/** Přesune soubor appky do jiné složky a zároveň přejmenuje (nic se nemaže ani nekopíruje). */
+export async function moveFile(fileId, name, toFolderId, fromFolderId) {
+  const q = `addParents=${encodeURIComponent(toFolderId)}${fromFolderId ? `&removeParents=${encodeURIComponent(fromFolderId)}` : ""}`;
+  return api(`${DRIVE}/files/${encodeURIComponent(fileId)}?${q}&fields=id,name,webViewLink`, { method: "PATCH", body: { name } });
+}
+
 export async function sheetMeta(sheetId) {
   return api(`${SHEETS}/${sheetId}?fields=properties(title,locale),sheets.properties`);
 }

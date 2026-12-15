@@ -2,7 +2,7 @@
 import * as f from "./format.js";
 import {
   duplicateNumbers, extensionOf, fileName, findDuplicates, incomeFileName, monthOf,
-  monthTotals, mostCommonAkce, numberGaps, parseAmount, settlement, settlementTotals, suggest,
+  daysUntil, dueText, monthTotals, mostCommonAkce, numberGaps, unpaidFileName, parseAmount, settlement, settlementTotals, suggest,
 } from "./logic.js";
 import { FALLBACK_CATEGORY } from "./defaults.js";
 import { findPaymentQR, pdfPreview } from "./qr.js";
@@ -15,8 +15,14 @@ import { $view, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, 
 
 // ---------- obrazovky ----------
 
+function plusDays(iso, n) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.toISOString().slice(0, 10);
+}
+
 async function viewDoklady(month) {
-  const all = await store.doklady(month);
+  const [all, faktury] = await Promise.all([store.doklady(month), store.faktury()]);
   const list = all.filter((d) => !d.mimo);
   const mimo = all.filter((d) => d.mimo);
   const waiting = await pendingPayments(month);
@@ -43,6 +49,7 @@ async function viewDoklady(month) {
           <span><span class="dot pokladna"></span>pokladna <b class="num">${f.kc(t.pokladna)}</b></span>
         </div>
       </div>
+      ${fakturyHtml(faktury)}
       ${await kontrolaLine(month)}
       ${gaps.length ? `<p class="alert"><span class="dot pend"></span>v číslování chybí ${gaps.join(", ")}</p>` : ""}
       ${dupNums.length ? `<p class="alert err"><span class="dot karta"></span>stejné číslo má víc dokladů: ${dupNums.join(", ")}</p>` : ""}
@@ -133,6 +140,8 @@ async function viewNovy() {
     confirmDup: false,
     qr: null, qrState: null, // null | "hledám" | "nic"
     merge: true, // víc fotek spojit do jednoho PDF
+    zaplaceno: true, payTouched: false, // false = faktura k zaplacení (splatnost později)
+    splatnost: pre?.splatnost || plusDays(f.today(), 14),
   };
 
   let previewUrl = null;
@@ -183,6 +192,11 @@ async function viewNovy() {
     if (qr) {
       form.qr = qr;
       if (qr.vs) form.vs = qr.vs;
+      if (qr.dueDate) {
+        form.splatnost = qr.dueDate;
+        // faktura z Gmailu se splatností v budoucnu: nejspíš ještě není zaplacená
+        if (pre?.fromGmail && !form.payTouched && qr.dueDate >= f.today()) form.zaplaceno = false;
+      }
       if (qr.amount != null) {
         if (qr.currency === "CZK" && !parseAmount(form.kolik)) form.kolik = f.amountInput(qr.amount);
         if (qr.currency === "EUR" && !parseAmount(form.eur)) form.eur = f.amountInput(qr.amount);
@@ -215,6 +229,57 @@ async function viewNovy() {
     return files.length > 1 && files.every((x) => x.type.startsWith("image/"));
   }
 
+  function unpaidNames() {
+    if (!files.length) return [];
+    if (mergeable() && form.merge) return [unpaidFileName(form.splatnost, form.co || "faktura", "pdf")];
+    return files.map((x, i) => unpaidFileName(form.splatnost, form.co || "faktura", extensionOf(x.name, x.type), form.suffixes[i]));
+  }
+
+  async function saveUnpaid() {
+    const warn = document.getElementById("warn");
+    const kolik = parseAmount(form.kolik);
+    const problems = [];
+    if (!form.co.trim()) problems.push("vyplň, co to je");
+    if (kolik == null || kolik <= 0) problems.push("vyplň částku v Kč");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(form.splatnost || "")) problems.push("vyplň splatnost");
+    if (problems.length) {
+      warn.innerHTML = `<div class="msg err">${problems.join("<br>")}</div>`;
+      warn.scrollIntoView({ block: "center" });
+      return;
+    }
+    let saveFiles = files;
+    if (mergeable() && form.merge) {
+      document.querySelector("[data-act=save]").textContent = "spojuju fotky…";
+      saveFiles = [await imagesToPdf(files, unpaidFileName(form.splatnost, form.co, "pdf"))];
+    }
+    document.querySelector("[data-act=save]").textContent = store.mode === "demo" ? "ukládám…" : "nahrávám na disk…";
+    const merged = saveFiles !== files;
+    const fileRecs = await Promise.all(saveFiles.map(async (x, i) => ({
+      name: unpaidFileName(form.splatnost, form.co.trim(), extensionOf(x.name, x.type), merged ? "" : form.suffixes[i]),
+      suffix: merged ? "" : form.suffixes[i] || "",
+      mime: x.type, size: x.size, thumb: await makeThumb(x),
+    })));
+    const rec = await store.addFaktura({
+      co: form.co.trim(), kolik, eur: parseAmount(form.eur), splatnost: form.splatnost, prijato: f.today(),
+      pozn: form.pozn.trim(), kategorie: form.kategorie, akce: form.akce || null, vs: form.vs || null,
+      qr: form.qr ? { ...form.qr } : null, files: fileRecs, blobs: saveFiles,
+      ...(form.osobni ? { osobni: true } : {}),
+    }).catch((err) => {
+      warn.innerHTML = `<div class="msg err">uložení se nepovedlo: ${esc(err.message)}</div>`;
+      document.querySelector("[data-act=save]").textContent = "zkusit znovu";
+      return null;
+    });
+    if (!rec) return;
+    showWarnings();
+    if (form.katTouched) await store.learnCategory(rec.co, rec.kategorie);
+    if (form.akceTouched && rec.akce) await store.learnAkce(rec.co, rec.akce);
+    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
+    state.pending = [];
+    state.lastSaved = { faktura: rec, back: pre?.back || null };
+    state.prefill = null;
+    location.hash = "#/hotovo";
+  }
+
   function render() {
     const month = monthOf(form.kdy);
     const folder = form.uhrada === "pokladna" ? "Pokladna" : "Karta";
@@ -235,18 +300,27 @@ async function viewNovy() {
       <main>
         ${form.qr ? `<p class="msg qr"><span class="dot pokladna"></span>z QR platby: ${form.qr.amount != null ? `<b>${form.qr.currency === "CZK" ? f.kc(form.qr.amount) : f.eur(form.qr.amount)}</b>` : ""}${form.qr.vs ? ` · VS ${esc(form.qr.vs)}` : ""}${form.qr.dueDate ? ` · splatnost ${f.dateShort(form.qr.dueDate)}` : ""}</p>`
           : form.qrState === "hledám" ? `<p class="msg qr muted">hledám QR platbu…</p>` : ""}
-        <p class="target">doklad č. <b>${form.num}</b> · ${f.monthLabel(month)} / ${folder.toLowerCase()}<br>${names.map((n) => `<code>${esc(n)}</code>`).join(" ")}</p>
+        ${form.zaplaceno ? `<p class="target">doklad č. <b>${form.num}</b> · ${f.monthLabel(month)} / ${folder.toLowerCase()}<br>${names.map((n) => `<code>${esc(n)}</code>`).join(" ")}</p>`
+          : `<p class="target">k zaplacení · číslo dostane až po zaplacení (podle data zaplacení)<br>${unpaidNames().map((n) => `<code>${esc(n)}</code>`).join(" ")}</p>`}
         <form id="f" novalidate>
+          <div class="field"><span class="lbl">je zaplaceno?</span>
+            <div class="choice">
+              <button type="button" class="${form.zaplaceno ? "on" : ""}" data-zaplaceno="1">zaplaceno</button>
+              <button type="button" class="${form.zaplaceno ? "" : "on"}" data-zaplaceno="0"><span class="dot pend"></span>k zaplacení</button>
+            </div>
+          </div>
           <div class="field"><label for="co">co</label><input id="co" name="co" value="${esc(form.co)}" placeholder="např. Shoptet předplatné" autocomplete="off" required></div>
           <div class="row2">
             <div class="field"><label for="kolik">kolik (Kč)</label><input id="kolik" name="kolik" inputmode="decimal" value="${esc(form.kolik)}" placeholder="0,00" required></div>
             <div class="field"><label for="eur">EUR</label><input id="eur" name="eur" inputmode="decimal" value="${esc(form.eur)}" placeholder="nepovinné"></div>
           </div>
-          <div class="row2">
+          ${form.zaplaceno ? "" : h`<div class="field"><label for="splatnost">splatnost</label><input id="splatnost" name="splatnost" type="date" value="${esc(form.splatnost)}" required>
+            <p class="muted small">až ji zaplatíš, klepni u ní na „zaplaceno“. pak dostane číslo a zapíše se do měsíce.</p></div>`}
+          <div class="row2" ${form.zaplaceno ? "" : "hidden"}>
             <div class="field"><label for="kdy">kdy</label><input id="kdy" name="kdy" type="date" value="${esc(form.kdy)}" required></div>
             <div class="field"><label for="num">č. dokladu</label><input id="num" name="num" type="number" min="1" inputmode="numeric" value="${form.num}"></div>
           </div>
-          <div class="field"><span class="lbl">úhrada</span>
+          <div class="field" ${form.zaplaceno ? "" : "hidden"}><span class="lbl">úhrada</span>
             <div class="choice">
               <button type="button" class="${form.uhrada === "karta" ? "on" : ""}" data-uhrada="karta"><span class="dot karta"></span>firemní karta</button>
               <button type="button" class="${form.uhrada === "pokladna" ? "on" : ""}" data-uhrada="pokladna"><span class="dot pokladna"></span>pokladna</button>
@@ -257,9 +331,9 @@ async function viewNovy() {
               <button type="button" class="${form.osobni ? "" : "on"}" data-osobni="0">firemní</button>
               <button type="button" class="${form.osobni ? "on" : ""}" data-osobni="1">osobní / mimo firmu</button>
             </div>
-            ${form.osobni ? `<p class="muted small">zapíšu ho do listu pod firemní řádky, mimo součet Celkem.</p>` : ""}
+            ${form.osobni ? `<p class="muted small">${form.zaplaceno ? "zapíšu ho" : "po zaplacení ho zapíšu"} do listu pod firemní řádky, mimo součet Celkem.</p>` : ""}
           </div>
-          ${form.uhrada === "pokladna" ? h`<div class="field"><span class="lbl">kdo platil ze svého</span>
+          ${form.uhrada === "pokladna" && form.zaplaceno ? h`<div class="field"><span class="lbl">kdo platil ze svého</span>
             <div class="choice">${people.map((p) => `<button type="button" class="${form.platil === p ? "on" : ""}" data-platil="${esc(p)}">${esc(p)}</button>`).join("")}</div>
           </div>` : ""}
           <div class="field"><label for="kategorie">kategorie${form.katTouched ? "" : suggestionLabel(form.katReason)}</label>
@@ -300,12 +374,14 @@ async function viewNovy() {
     form.kolik = el("kolik").value;
     form.eur = el("eur").value;
     form.kdy = el("kdy").value || f.today();
+    if (el("splatnost")) form.splatnost = el("splatnost").value || form.splatnost;
     form.pozn = el("pozn").value;
     document.querySelectorAll(".suffix").forEach((i) => (form.suffixes[Number(i.dataset.i)] = i.value));
   }
 
   async function save() {
     readForm();
+    if (!form.zaplaceno) return saveUnpaid();
     const warn = document.getElementById("warn");
     const kolik = parseAmount(form.kolik);
     const eurVal = parseAmount(form.eur);
@@ -420,6 +496,7 @@ async function viewNovy() {
     if (!b) return;
     if (b.dataset.uhrada) { readForm(); form.uhrada = b.dataset.uhrada; render(); }
     if (b.dataset.osobni) { readForm(); form.osobni = b.dataset.osobni === "1"; render(); }
+    if (b.dataset.zaplaceno) { readForm(); form.zaplaceno = b.dataset.zaplaceno === "1"; form.payTouched = true; render(); }
     if (b.dataset.platil) { readForm(); form.platil = b.dataset.platil; render(); }
     if (b.dataset.act === "save") save();
     if (b.dataset.merge) { readForm(); form.merge = b.dataset.merge === "1"; render(); }
@@ -440,6 +517,23 @@ async function viewNovy() {
 function viewHotovo() {
   const s = state.lastSaved;
   if (!s) { location.hash = "#/doklady"; return; }
+  if (s.faktura) {
+    const x = s.faktura;
+    $view.innerHTML = h`
+      <main class="done">
+        <div class="check">${ICON.check}</div>
+        <h1>uloženo k zaplacení</h1>
+        <p><b>${esc(x.co)}</b> · <b class="num">${f.kc(x.kolik)}</b></p>
+        <p>${dueText(daysUntil(x.splatnost, f.today()))} (splatnost ${f.date(x.splatnost)})<br>${(x.files || []).map((y) => esc(y.name)).join("<br>") || "bez souboru"}</p>
+        <p class="muted small">uvidíš ji nahoře na přehledu. až ji zaplatíš, klepni na ni a dej „zaplaceno“.</p>
+      </main>
+      <div class="cta">
+        <a class="btn sec" href="${s.back || "#/prehled"}">hotovo</a>
+        <button class="btn" data-act="camera">${ICON.camera}další</button>
+      </div>`;
+    $view.onclick = null;
+    return;
+  }
   const { rec, folder } = s;
   $view.innerHTML = h`
     <main class="done">
@@ -512,6 +606,91 @@ async function viewDoklad(id) {
   };
 }
 
+/** Faktura k zaplacení: detail, „zaplaceno“ (číslo podle data zaplacení) a smazání. */
+async function viewFaktura(id) {
+  const x = await store.faktura(id);
+  if (!x) { $view.innerHTML = `<main><a class="back" href="#/prehled">${ICON.left}přehled</a><div class="empty">tahle faktura tu není.</div></main>`; return; }
+  if (x.zaplaceno) { location.hash = x.doklad ? `#/doklad/${encodeURIComponent(x.doklad)}` : "#/prehled"; return; }
+  const people = await store.people();
+  const pay = { kdy: f.today(), uhrada: "karta", platil: people[0] || "" };
+  const days = daysUntil(x.splatnost, f.today());
+  function render() {
+    $view.innerHTML = h`
+    <main>
+      <a class="back" href="#/prehled">${ICON.left}přehled</a>
+      <h1 class="title">${esc(x.co)}</h1>
+      <p class="big-amount num">${f.kc(x.kolik)}${x.eur ? `<small>${f.eur(x.eur)}</small>` : ""}</p>
+      <p class="alert"><span class="dot pend"></span>${days <= 3 ? `<b>${dueText(days)}</b>` : dueText(days)}</p>
+      <div class="facts">
+        <div><span>splatnost</span><b>${f.date(x.splatnost)}</b></div>
+        ${x.vs ? `<div><span>variabilní symbol</span><b>${esc(x.vs)}</b></div>` : ""}
+        <div><span>kategorie</span><b>${esc(x.kategorie || "")}</b></div>
+        <div><span>akce</span><b>${esc(x.akce || "bez akce")}</b></div>
+        ${x.osobni ? `<div><span>patří</span><b>osobní / mimo firmu</b></div>` : ""}
+        ${x.pozn ? `<div><span>poznámka</span><b>${esc(x.pozn)}</b></div>` : ""}
+        ${x.prijato ? `<div><span>uloženo</span><b>${f.date(x.prijato)}</b></div>` : ""}
+      </div>
+      ${(x.files || []).length ? `<ul class="files">${x.files.map((y) => `<li>${y.thumb ? `<img src="${y.thumb}" alt="">` : `<span class="ext">${esc(extensionOf(y.name, y.mime))}</span>`}<span>${y.url ? `<a href="${esc(y.url)}" target="_blank" rel="noopener">${esc(y.name)}</a>` : esc(y.name)}</span></li>`).join("")}</ul>` : ""}
+      <h2 class="block-h mt">zaplaceno?</h2>
+      <form id="pay" novalidate>
+        <div class="row2">
+          <div class="field"><label for="pkdy">kdy jsi zaplatil</label><input id="pkdy" type="date" value="${pay.kdy}"></div>
+          <div class="field"><label for="pkolik">kolik (Kč)</label><input id="pkolik" inputmode="decimal" value="${f.amountInput(x.kolik)}"></div>
+        </div>
+        <div class="field"><span class="lbl">úhrada</span>
+          <div class="choice">
+            <button type="button" class="${pay.uhrada === "karta" ? "on" : ""}" data-uhrada="karta"><span class="dot karta"></span>firemní karta</button>
+            <button type="button" class="${pay.uhrada === "pokladna" ? "on" : ""}" data-uhrada="pokladna"><span class="dot pokladna"></span>pokladna</button>
+          </div></div>
+        ${pay.uhrada === "pokladna" ? `<div class="field"><span class="lbl">kdo platil ze svého</span><div class="choice">${people.map((p) => `<button type="button" class="${pay.platil === p ? "on" : ""}" data-platil="${esc(p)}">${esc(p)}</button>`).join("")}</div></div>` : ""}
+        <p class="muted small">dostane číslo podle data zaplacení. když jsou v měsíci doklady appky s pozdějším datem, posunou se o jedno (soubory i čísla v tabulce).</p>
+        <div id="warn"></div>
+      </form>
+      <p class="mt"><button class="btn ghost small" data-act="delfa">smazat (nahráno omylem)</button></p>
+    </main>
+    <div class="cta"><button class="btn" data-act="pay">zaplaceno, zapsat do tabulky</button></div>`;
+  }
+  const readPay = () => {
+    pay.kdy = document.getElementById("pkdy").value || f.today();
+    pay.kolik = parseAmount(document.getElementById("pkolik").value);
+  };
+  render();
+  $view.onclick = async (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.uhrada) { readPay(); pay.uhrada = b.dataset.uhrada; render(); return; }
+    if (b.dataset.platil) { readPay(); pay.platil = b.dataset.platil; render(); return; }
+    if (b.dataset.act === "delfa") {
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "opravdu smazat? klepni znovu"; toast("soubor půjde do koše na Disku, v listu K zaplacení bude „smazáno“"); return; }
+      b.textContent = "mažu…";
+      try { await store.deleteFaktura(x.id); } catch (err) { toast(err.message); return; }
+      showWarnings();
+      toast("faktura smazaná");
+      location.hash = "#/prehled";
+      return;
+    }
+    if (b.dataset.act !== "pay") return;
+    readPay();
+    if (pay.kolik == null || pay.kolik <= 0) { document.getElementById("warn").innerHTML = `<div class="msg err">vyplň částku v Kč</div>`; return; }
+    if (pay.uhrada === "pokladna" && !pay.platil) { document.getElementById("warn").innerHTML = `<div class="msg err">vyber, kdo platil</div>`; return; }
+    const month = monthOf(pay.kdy);
+    if (store.hasMonthFolders && !store.hasMonthFolders(month) && !(await chooseMonthFolders(month))) return;
+    b.textContent = "zapisuju…";
+    b.disabled = true;
+    let res;
+    try { res = await store.payFaktura(x.id, { ...pay }); }
+    catch (err) {
+      document.getElementById("warn").innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
+      b.textContent = "zkusit znovu"; b.disabled = false;
+      return;
+    }
+    showWarnings();
+    const d = res.doklad;
+    toast(`zaplaceno: doklad č. ${d.num}${res.moved.length ? ` · přečíslováno ${res.moved.map(([a, c]) => `${a}→${c}`).join(", ")}` : ""}`);
+    location.hash = `#/doklad/${encodeURIComponent(d.id)}`;
+  };
+}
+
 async function addFileTo(id, file) {
   const d = await store.doklad(id);
   let suffix = state.addSuffix || "";
@@ -530,21 +709,27 @@ async function addFileTo(id, file) {
   viewDoklad(id);
 }
 
-/** Dřívější příjmy z Master sheetu po kategoriích (HTML). */
-function masterIncomeHtml(mi, open = false) {
+/** Příjmy z Master sheetu (do listopadu 2026) po kategoriích: jen rozbalovací řádky. */
+function masterIncomeList(mi, open = false) {
   if (!mi?.items?.length) return "";
   const cats = new Map();
   for (const it of mi.items) cats.set(it.kategorie, [...(cats.get(it.kategorie) || []), it]);
   const order = ["Tour de France", "Winter season", "Ostatní"].filter((c) => cats.has(c));
-  const total = mi.items.reduce((a, x) => a + x.kolik, 0);
-  return h`<section class="card settle mt">
-    <h2>dřívější příjmy <span class="num">${f.kc(total)}</span></h2>
-    <p class="muted small">z listu „${esc(mi.sheet)}“, bez zápůjček. od prosince 2026 se příjmy zadávají tady i s datem.</p>
-    ${order.map((c) => {
+  return order.map((c) => {
       const list = cats.get(c);
       return h`<details ${open ? "open" : ""}><summary><span>${esc(c.toLowerCase())}</span><b class="num">${f.kc(list.reduce((a, x) => a + x.kolik, 0))}</b></summary>
         <ul>${list.map((x) => `<li><span>${esc(x.co)}</span><span class="num">${f.kc(x.kolik)}</span></li>`).join("")}</ul></details>`;
-    }).join("")}
+  }).join("");
+}
+
+const masterIncomeTotal = (mi) => (mi?.items || []).reduce((a, x) => a + x.kolik, 0);
+
+/** Příjmy z Master sheetu jako karta (obrazovka Příjmy). */
+function masterIncomeHtml(mi, open = false) {
+  if (!mi?.items?.length) return "";
+  return h`<section class="card settle mt">
+    <h2>příjmy do listopadu 2026 <span class="num">${f.kc(masterIncomeTotal(mi))}</span></h2>
+    ${masterIncomeList(mi, open)}
   </section>`;
 }
 
@@ -636,29 +821,10 @@ async function viewPrijem(month) {
   };
 }
 
-/** Kontrola appky proti Master sheetu: po měsících, rozdíly žlutě. */
-function masterCheckHtml(mm, by) {
-  if (!mm.ok) return `<section class="card mt"><h2>kontrola proti master sheetu</h2><p class="muted small">${esc(mm.info || "list jsem nepochopil")}</p></section>`;
-  const eq = (a, b) => a == null || Math.abs(a - b) < 0.5;
-  const rows = Object.entries(mm.months).sort(([a], [b]) => (a < b ? 1 : -1));
-  let bad = 0;
-  const tr = rows.map(([m, x]) => {
-    const a = by.get(m) || { firm: 0, os: 0 };
-    const okF = eq(x.firm, a.firm), okO = eq(x.osobni, a.os);
-    if (!okF || !okO) bad++;
-    const cell = (mv, av, ok) => mv == null ? `<td class="num muted">–</td>` : `<td class="num">${f.kc(mv)}${ok ? "" : `<br><small><span class="dot pend"></span>appka ${f.kc(av)}</small>`}</td>`;
-    return `<tr><td>${f.monthLabel(m)}</td>${cell(x.firm, a.firm, okF)}${cell(x.osobni, a.os, okO)}</tr>`;
-  }).join("");
-  return h`<section class="card mt"><h2>kontrola proti master sheetu</h2>
-    <p class="small ${bad ? "" : "muted"}">${bad ? `<span class="dot pend"></span>nesedí ${bad} ${bad === 1 ? "měsíc" : bad < 5 ? "měsíce" : "měsíců"}` : `<span class="dot pokladna"></span>všechny měsíce sedí s „${esc(mm.sheet)}“`}</p>
-    <table class="kvlist overview"><tr><th></th><th>firemní</th><th>osobní</th></tr>${tr}</table>
-    <p class="muted small">${esc(mm.info)}</p></section>`;
-}
-
-/** Celkový přehled: náklady po měsících, firemní a osobní zvlášť. */
+/** Celkový přehled: faktury k zaplacení, náklady po měsících (firemní a osobní), příjmy. */
 async function viewPrehled() {
   $view.innerHTML = `<main><h1 class="title">přehled</h1><p class="muted">načítám měsíce z tabulky…</p></main>`;
-  const [all, mi, prijmyAll, mm] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.masterMonths().catch((e) => ({ ok: false, info: e.message }))]);
+  const [all, mi, prijmyAll, faktury] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.faktury()]);
   const by = new Map();
   for (const d of all) {
     const m = d.month || monthOf(d.kdy);
@@ -673,20 +839,40 @@ async function viewPrehled() {
     const t = years.get(y) || { firm: 0, os: 0 };
     t.firm += x.firm; t.os += x.os; years.set(y, t);
   }
+  const prijmyBy = [...prijmyAll.reduce((m, p) => m.set(p.month, (m.get(p.month) || 0) + Number(p.kolik)), new Map())].sort(([a], [b]) => (a < b ? 1 : -1));
+  const prijmyTotal = masterIncomeTotal(mi) + prijmyAll.reduce((a, p) => a + Number(p.kolik), 0);
   $view.innerHTML = h`<main>
     <h1 class="title">přehled</h1>
-    <p class="lead">náklady po měsících. firemní = to, co sčítá „Celkem“ v listu, osobní = mimo firmu.</p>
+    ${fakturyHtml(faktury)}
+    <h2 class="block-h">náklady</h2>
     ${[...years].map(([y, t]) => `<div class="summary"><div class="total num">${f.kc(t.firm)} <small>· firemní ${y}</small></div>
       <div class="split"><span>osobní <b class="num">${f.kc(t.os)}</b></span><span>dohromady <b class="num">${f.kc(t.firm + t.os)}</b></span></div></div>`).join("")}
     ${months.length ? h`<table class="kvlist overview">
       <tr><th></th><th>firemní</th><th>osobní</th></tr>
       ${months.map(([m, x]) => `<tr><td><a href="#/doklady/${m}">${f.monthLabel(m)}</a></td><td class="num">${f.kc(x.firm)}</td><td class="num muted">${x.os ? f.kc(x.os) : "–"}</td></tr>`).join("")}
     </table>` : `<div class="empty">zatím žádné náklady.</div>`}
-    ${mm ? masterCheckHtml(mm, by) : ""}
-    ${prijmyAll.length ? h`<section class="card mt"><h2>příjmy od prosince 2026 <span class="num">${f.kc(prijmyAll.reduce((a, p) => a + Number(p.kolik), 0))}</span></h2>
-      <table class="kvlist">${[...prijmyAll.reduce((m, p) => m.set(p.month, (m.get(p.month) || 0) + Number(p.kolik)), new Map())].sort(([a], [b]) => (a < b ? 1 : -1)).map(([m, v]) => `<tr><td><a href="#/prijmy/${m}">${f.monthLabel(m)}</a></td><td class="num">${f.kc(v)}</td></tr>`).join("")}</table></section>` : ""}
-    ${masterIncomeHtml(mi)}
+    ${prijmyTotal ? h`<h2 class="block-h mt">příjmy</h2>
+      <div class="summary"><div class="total num">${f.kc(prijmyTotal)} <small>· celkem</small></div></div>
+      <div class="settle">
+        ${prijmyBy.map(([m, v]) => `<details><summary><a href="#/prijmy/${m}">${f.monthLabel(m)}</a><b class="num">${f.kc(v)}</b></summary></details>`).join("")}
+        ${masterIncomeList(mi)}
+      </div>` : ""}
   </main>`;
+}
+
+/** Faktury, které čekají na zaplacení (nahoře na přehledu a v dokladech). */
+function fakturyHtml(list) {
+  if (!list?.length) return "";
+  const today = f.today();
+  const total = list.reduce((a, x) => a + Number(x.kolik || 0), 0);
+  return h`<h2 class="section-h"><span class="dot pend"></span>k zaplacení · ${list.length} · ${f.kc(total)}</h2>
+    <div class="list mb">${list.map((x) => {
+      const days = daysUntil(x.splatnost, today);
+      return h`<a class="row" href="#/faktura/${esc(x.id)}">
+        <div class="t"><div class="name">${esc(x.co)}</div>
+          <div class="meta">${days <= 3 ? `<span class="dot pend"></span><b>${dueText(days)}</b>` : dueText(days)} · splatnost ${f.dateShort(x.splatnost)}</div></div>
+        <div class="r">${f.kc(x.kolik)}${x.eur ? `<small>${f.eur(x.eur)}</small>` : ""}</div></a>`;
+    }).join("")}</div>`;
 }
 
 async function viewVyrovnani() {
@@ -803,13 +989,14 @@ async function route() {
   window.scrollTo(0, 0);
   // každá obrazovka si nastaví vlastní obsluhu, staré se zahodí
   $view.onclick = $view.oninput = $view.onchange = $view.onkeydown = null;
-  const menuPage = { zapujcka: "zapujcky", prijem: "prijmy", doklad: "doklady", novy: "doklady", vyber: "doklady" }[page] || page || "prehled";
+  const menuPage = { faktura: "prehled", zapujcka: "zapujcky", prijem: "prijmy", doklad: "doklady", novy: "doklady", vyber: "doklady" }[page] || page || "prehled";
   document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("on", a.dataset.page === menuPage));
   document.getElementById("sheet")?.remove();
   switch (page) {
     case "novy": return viewNovy();
     case "hotovo": return viewHotovo();
     case "doklad": return viewDoklad(decodeURIComponent(arg));
+    case "faktura": return viewFaktura(decodeURIComponent(arg));
     case "prijmy": return viewPrijmy(valid(arg));
     case "prijem": return viewPrijem(valid(arg));
     case "vyrovnani": return viewVyrovnani();
@@ -858,6 +1045,24 @@ document.addEventListener("click", (e) => {
   if (act === "camera") { state.pendingFor = "doklad"; state.prefill = null; cam.click(); }
   if (act === "pick") { state.pendingFor = "doklad"; state.prefill = null; pick.click(); }
 });
+
+// Rozšíření do Chromu (Gmail) předává přílohu e-mailu. Přichází jen z téhle stránky (od rozšíření
+// běžícího v ní), soubor se otevře jako nový doklad, nic dalšího se neděje.
+window.addEventListener("message", (e) => {
+  const m = e.data;
+  if (e.source !== window || e.origin !== location.origin || m?.source !== "gg-ext") return;
+  if (m.type === "hello") { window.postMessage({ source: "gg-app", type: "ready" }, location.origin); return; }
+  if (m.type !== "file" || !(m.bytes instanceof ArrayBuffer)) return;
+  const name = String(m.name || "faktura.pdf");
+  const mime = m.mime && m.mime !== "application/octet-stream" ? m.mime : extensionOf(name) === "pdf" ? "application/pdf" : "";
+  state.pending = [new File([m.bytes], name, { type: mime })];
+  state.pendingFor = "doklad";
+  const sender = String(m.sender || "").replace(/\s*<.*>\s*$/, "").trim();
+  state.prefill = { co: sender || String(m.subject || "").slice(0, 80), kdy: f.today(), fromGmail: true, back: "#/prehled" };
+  toast("příloha z Gmailu je tady");
+  if (location.hash === "#/novy" && googleStarted() !== null) route(); else location.hash = "#/novy";
+});
+window.postMessage({ source: "gg-app", type: "ready" }, location.origin);
 
 window.addEventListener("hashchange", () => (googleStarted() === null && isConnected() ? null : route()));
 if (isConnected()) {

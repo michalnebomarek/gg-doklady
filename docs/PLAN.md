@@ -37,8 +37,9 @@ Každý krok končí verzí, kterou jde vyzkoušet v mobilu na https://michalneb
 - Sdílení do appky (v mailu nebo souborech „sdílet → gg doklady“).
 
 
-## Krok 4 – rozšíření do Chromu pro Gmail
-- Otevřeš fakturu v Gmailu, klikneš na rozšíření, vybereš akci a datum, uložíš. Soubor jde rovnou na Disk a řádek do tabulky, stejnou cestou jako z appky.
+## Krok 4 – rozšíření do Chromu pro Gmail (v0.8.0)
+- V Gmailu otevřeš e-mail s fakturou, klikneš na rozšíření, vybereš přílohu → otevře se appka s vyplněným dokladem (QR, splatnost). Ukládá appka, stejnou cestou jako z mobilu. Rozšíření je ve složce `extension/`, instalace: chrome://extensions → režim pro vývojáře → načíst rozbalené.
+- Faktury **k zaplacení**: uloží se hned se splatností (soubor do `Účetnictví/K zaplacení`, řádek do listu „K zaplacení“), appka ukazuje „zaplatit za X dní“. Po „zaplaceno“ dostane číslo podle data zaplacení (doklady appky s pozdějším datem se posunou o jedno), soubor se přesune do měsíce Karta/Pokladna a přejmenuje, řádek jde do měsíčního listu. Do měsíce patří podle data zaplacení (i přes přelom měsíce).
 
 ## Otevřené otázky
 - Vyrovnání: stačí „kolik kdo zaplatil ze svého“ za měsíc, nebo chcete i označit, že je měsíc vyrovnaný?

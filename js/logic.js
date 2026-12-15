@@ -241,3 +241,43 @@ export function parseQRPayment(text) {
     msg: (fields.MSG || fields.ON || "").replace(/\+/g, " ").trim() || null,
   };
 }
+
+// ---------- faktury k zaplacení ----------
+
+/** Počet dní od dneška do splatnosti (záporné = po splatnosti). Data "RRRR-MM-DD". */
+export function daysUntil(due, today) {
+  const t = (s) => { const [y, m, d] = String(s).split("-").map(Number); return Date.UTC(y, m - 1, d); };
+  return Math.round((t(due) - t(today)) / 86400000);
+}
+
+/** "za 3 dny", "dnes", "2 dny po splatnosti" */
+export function dueText(days) {
+  if (days === 0) return "splatná dnes";
+  if (days === 1) return "zaplatit zítra";
+  const n = Math.abs(days);
+  const dny = n === 1 ? "den" : n <= 4 ? "dny" : "dní";
+  return days > 0 ? `zaplatit za ${n} ${dny}` : `${n} ${dny} po splatnosti`;
+}
+
+/**
+ * Číslo pro fakturu zaplacenou dne payDate: zařadí se mezi doklady měsíce podle data.
+ * rows: [{ num, kdy, own }] (own = doklad appky, jen ty jde přečíslovat).
+ * Vrací { num, shift } – shift jsou čísla, která se posunou o +1 (od nejvyššího).
+ * Když by se musel posunout ručně zapsaný řádek, faktura dostane prostě další volné číslo.
+ */
+export function numberByDate(rows, payDate) {
+  const numbered = rows.filter((r) => r.num != null && Number.isInteger(Number(r.num)) && Number(r.num) > 0);
+  const next = nextNumber(numbered);
+  const later = numbered.filter((r) => r.kdy && String(r.kdy) > payDate);
+  if (!later.length) return { num: next, shift: [] };
+  const num = Math.min(...later.map((r) => Number(r.num)));
+  const after = numbered.filter((r) => Number(r.num) >= num);
+  if (after.some((r) => !r.own)) return { num: next, shift: [], manual: true };
+  return { num, shift: [...new Set(after.map((r) => Number(r.num)))].sort((a, b) => b - a) };
+}
+
+/** Název souboru faktury, která čeká na zaplacení: "k zaplacení 2026-12-24 Shoptet.pdf" */
+export function unpaidFileName(splatnost, co, ext, suffix = "") {
+  const clean = (s) => String(s || "").replace(BAD_CHARS, "").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[.\s]+$/, "");
+  return `k zaplacení ${splatnost} ${clean(co)}${suffix ? " " + clean(suffix) : ""}.${ext}`;
+}
