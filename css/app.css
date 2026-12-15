@@ -220,7 +220,8 @@ body.no-scroll { overflow: hidden; }
 .section-h .dot { margin-right: 6px; }
 .row.tap { cursor: pointer; }
 .row.tap:active { background: #fafafa; }
-.google .top .mode { display: none; }
+.top .mode { display: none; }
+body.demo .top .mode { display: inline; }
 .facts.flat { padding: 0; background: none; }
 
 /* výběr „kdo“ v řádku (načtení zápůjček) */

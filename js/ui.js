@@ -3,6 +3,9 @@ import * as f from "./format.js";
 import { DemoStore } from "./store.js";
 import { pdfPreview } from "./qr.js";
 
+// zkušební režim s vymyšlenými daty jen pro vývoj (adresa s ?demo), Michal ho nikdy neuvidí
+export const DEMO = new URLSearchParams(location.search).has("demo");
+if (DEMO) document.body.classList.add("demo");
 export let store = new DemoStore();
 export function setStore(s) {
   store = s;

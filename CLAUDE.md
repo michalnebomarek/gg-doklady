@@ -24,7 +24,7 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 ## Struktura
 - `index.html`, `css/`, `js/` – appka bez build kroku (ES moduly).
 - `js/logic.js` – čistá logika (číslování, názvy, návrhy kategorií, vyrovnání), testy v `tests/` (`npm test`).
-- `js/store.js` – `DemoStore` (localStorage, vymyšlená data). `js/store-google.js` – `GoogleStore` se stejným rozhraním.
+- `js/store.js` – `DemoStore` (localStorage, vymyšlená data), jen pro vývoj s `?demo` v adrese. Bez napojení na Google appka ukazuje jen obrazovku připojení (i kód pro přenos nastavení z jiného zařízení), nikdy vymyšlená data. `js/store-google.js` – `GoogleStore` se stejným rozhraním.
 - `js/google.js` – přihlášení (GIS token, scope jen `drive.file`), Picker, Drive a Sheets API. `js/sheet-logic.js` – měsíční list (testy).
 - Google: deník appky je skrytý list `_appka` (jen se přidává, při startu se z něj složí stav). Listy appky: Kategorie, Akce, Příjmy, Zápůjčky, Pokladna, Přehled. Vzorce píšou oddělovač podle locale tabulky (cs = `;`).
 - `js/bank.js` – výpis z banky (GPC, XML camt.053 a Fio, MT940, CSV s automatickým rozpoznáním sloupců, i Moneta) a párování. `js/qr.js` – QR Platba (jsQR, PDF.js ve `vendor/`). `js/photo.js` – ořez a PDF z fotek.

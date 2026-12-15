@@ -25,7 +25,12 @@ export function googleSection() {
         ${store.db?.sladeno ? "" : `<button class="btn sec small" data-g="attach">připojit složky měsíce</button>
         <button class="btn sec small" data-g="diag">co appka v tabulce vidí</button>
         <button class="btn sec small" data-g="restyle">nový vzhled měsíčních listů</button>`}
+        <button class="btn sec small" data-g="export">přenést do jiného zařízení</button>
         <button class="btn ghost small" data-g="disconnect">odpojit</button>
+      </div>
+      <div id="g-export" hidden class="mt">
+        <p class="small">kód se zkopíroval. v appce na ploše (nebo na jiném zařízení) ho vlož do „mám kód z jiného zařízení“ a přihlas se. kód nikomu neposílej.</p>
+        <textarea id="g-code" rows="3" readonly></textarea>
       </div>
       <div id="g-msg"></div>
       <p class="muted mt small">„připojit složky měsíce“ použij, když už složka měsíce s Karta a Pokladna na disku je (založil jsi ji ručně). jinak si ji appka založí sama.</p>
@@ -33,8 +38,11 @@ export function googleSection() {
   }
   return h`<section class="card" id="g">
     <h2>google disk a tabulka</h2>
-    <p>appka teď běží ve <b>zkušebním režimu</b> s vymyšlenými daty. nic se nikam neposílá.</p>
-    <p class="muted">pro napojení vyplň tři údaje z Google Cloud (podle návodu). zůstanou jen v tomhle prohlížeči.</p>
+    <p>appka ještě není propojená s tvým Google Diskem a tabulkou, takže zatím nic neukazuje.</p>
+    <p class="small"><b>mám kód z jiného zařízení</b><br><span class="muted">v prohlížeči, kde appka už funguje: nastavení → „přenést do jiného zařízení“. kód sem vlož.</span></p>
+    <textarea id="g-import" rows="3" placeholder="gg1:…" autocomplete="off" spellcheck="false"></textarea>
+    <button class="btn small mt" data-g="import">použít kód</button>
+    <p class="muted mt">nebo vyplň tři údaje z Google Cloud (podle návodu). zůstanou jen v tomhle prohlížeči.</p>
     <div class="field"><label for="g-client">Client ID</label><input id="g-client" value="${esc(cfg.clientId || "")}" placeholder="…apps.googleusercontent.com" autocomplete="off" spellcheck="false"></div>
     <div class="field"><label for="g-key">API klíč</label><input id="g-key" value="${esc(cfg.apiKey || "")}" placeholder="AIza…" autocomplete="off" spellcheck="false"></div>
     <div class="field"><label for="g-app">číslo projektu</label><input id="g-app" value="${esc(cfg.appId || "")}" inputmode="numeric" autocomplete="off"></div>
@@ -162,6 +170,26 @@ export async function handleGoogleClick(e, rerender) {
       const picked = await G.pick("folders", `vyber složky Karta a Pokladna pro ${monthLabel(month)}`);
       if (picked.length) { await store.attachMonthFolders(month, picked); toast(`složky pro ${monthLabel(month)} připojené`); }
     }
+    if (act === "export") {
+      const c = G.loadConfig();
+      const keep = ["clientId", "apiKey", "appId", "sheetId", "sheetName", "rootFolderId", "rootFolderName"];
+      const code = "gg1:" + btoa(unescape(encodeURIComponent(JSON.stringify(Object.fromEntries(keep.map((k) => [k, c[k] || null]))))));
+      document.getElementById("g-export").hidden = false;
+      const ta = document.getElementById("g-code");
+      ta.value = code;
+      try { await navigator.clipboard.writeText(code); toast("kód zkopírovaný"); } catch { ta.select(); toast("zkopíruj kód z políčka"); }
+      return true;
+    }
+    if (act === "import") {
+      const raw = document.getElementById("g-import").value.trim().replace(/\s+/g, "");
+      let c;
+      try { c = JSON.parse(decodeURIComponent(escape(atob(raw.replace(/^gg1:/, ""))))); } catch { return msg("tohle není kód z appky. zkopíruj ho znovu."), true; }
+      if (!c?.clientId || !c.sheetId || !c.rootFolderId) return msg("v kódu chybí údaje. zkopíruj ho znovu z appky, která už funguje."), true;
+      G.saveConfig(c);
+      location.hash = "#/prehled";
+      location.reload();
+      return true;
+    }
     if (act === "disconnect") {
       G.signOut();
       G.saveConfig({ sheetId: null, sheetName: null, rootFolderId: null, rootFolderName: null });
@@ -209,7 +237,6 @@ function viewConnectScreen(next, cfg) {
     </main>
     <div class="cta col">
       <button class="btn" data-act="g-login">přihlásit se googlem</button>
-      <button class="btn ghost" data-act="g-demo">pokračovat ve zkušebním režimu</button>
     </div>`;
   $view.onclick = async (e) => {
     const act = e.target.closest("[data-act]")?.dataset.act;
@@ -224,7 +251,6 @@ function viewConnectScreen(next, cfg) {
         e.target.textContent = "zkusit znovu";
       }
     }
-    if (act === "g-demo") { started = false; next(); }
   };
 }
 

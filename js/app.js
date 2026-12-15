@@ -11,7 +11,7 @@ import { kontrolaLine, otherPaymentActions, pendingPayments, showSheet, viewKont
 import { personMatch } from "./sheet-logic.js";
 import { chooseMonthFolders, googleSection, googleStarted, handleGoogleClick, viewConnect, viewSladit } from "./views-google.js";
 import { isConnected } from "./google.js";
-import { $view, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
+import { $view, DEMO, ICON, NEW, esc, setStore, showWarnings, focusNew, h, makeThumb, monthSwitch, newItemRow, state, store, suggestionLabel, toast, uhradaText } from "./ui.js";
 
 // ---------- obrazovky ----------
 
@@ -1185,6 +1185,15 @@ async function viewVyrovnani() {
   };
 }
 
+/** Appka ještě není napojená na Google (třeba appka na ploše iPhonu má vlastní úložiště). */
+function viewSetup() {
+  $view.innerHTML = h`<main>
+    <h1 class="title">připojení</h1>
+    ${googleSection()}
+  </main>`;
+  $view.onclick = (e) => handleGoogleClick(e, viewSetup);
+}
+
 async function viewNastaveni() {
   const [people, cats, akce] = await Promise.all([store.people(), store.categories(), store.akce()]);
   $view.innerHTML = h`
@@ -1236,6 +1245,8 @@ async function route() {
   const menuPage = { upravit: "doklady", faktura: "prehled", ocekavany: "prehled", zapujcka: "zapujcky", prijem: "prijmy", doklad: "doklady", novy: "doklady", vyber: "doklady" }[page] || page || "prehled";
   document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("on", a.dataset.page === menuPage));
   document.getElementById("sheet")?.remove();
+  // bez napojení na Google appka nic neukazuje (žádná vymyšlená data), jen připojení
+  if (store.mode !== "google" && !DEMO) return viewSetup();
   switch (page) {
     case "novy": return viewNovy();
     case "hotovo": return viewHotovo();
