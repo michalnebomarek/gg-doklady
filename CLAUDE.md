@@ -10,7 +10,9 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 - Když něco z toho nejde dodržet, zastav se a zeptej se.
 
 ## Rozhodnutí (přebíjí docs/ZADANI.md)
-- Název souboru: `RRRR-MM_NN.ext` (`2026-11_07.pdf`), další soubor ke stejnému dokladu `2026-11_07_finální faktura.pdf`. Číslování jedna řada za měsíc přes Kartu i Pokladnu.
+- Název souboru: do listopadu 2026 `RRRR-MM_NN.ext` (`2026-11_07.pdf`), od prosince 2026 `RR-MM-DD_NN.ext` podle data zaplacení (`26-12-03_07.pdf`, příjmy `26-12-03_P01.pdf`), další soubor ke stejnému dokladu `…_07_finální faktura.pdf`. Číslování jedna řada za měsíc přes Kartu i Pokladnu. Listopad a starší se nemění.
+- Datum ve sloupci F (a v listech K zaplacení / Očekávané příjmy) appka píše vždy jako skutečné datum (číslo dne), od prosince 2026 s formátem `yy-mm-dd`, nikdy jako text.
+- Stav účtu na Přehledu: Michal ho zadá ručně (deník `zustatek`), appka od té chvíle odečítá nové firemní doklady mimo pokladnu a přičítá nové příjmy (podle času v id záznamu). Částku nedávat do kódu.
 - Měsíční listy: A fa, B Co, C Kolik, D EUR, E Kdo, F Kdy, **G kategorie, H poznámka, I akce** (Michal 2026-12-15: kategorie do G). Každý řádek má odkaz na soubor na Disku.
 - Pokladna = někdo platil ze svého, appka se ptá kdo (seznam v Nastavení). Obrazovka **Vyrovnání** v menu + list Vyrovnání v tabulce.
 - **Příjmy** se zadávají taky v appce.

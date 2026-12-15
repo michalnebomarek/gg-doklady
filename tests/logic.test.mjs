@@ -130,9 +130,42 @@ test("faktura k zaplacení: číslo podle data zaplacení", () => {
 });
 
 test("faktura k zaplacení: název souboru", () => {
-  assert.equal(L.unpaidFileName("2026-12-24", "Shoptet / předplatné", "pdf"), "k zaplacení 2026-12-24 Shoptet předplatné.pdf");
+  assert.equal(L.unpaidFileName("2026-12-24", "Shoptet / předplatné", "pdf"), "k zaplacení 26-12-24 Shoptet předplatné.pdf");
 });
 
 test("faktura k zaplacení: název bez tečky na konci", () => {
-  assert.equal(L.unpaidFileName("2026-12-20", "Hosting s.r.o.", "pdf"), "k zaplacení 2026-12-20 Hosting s.r.o.pdf");
+  assert.equal(L.unpaidFileName("2026-12-20", "Hosting s.r.o.", "pdf"), "k zaplacení 26-12-20 Hosting s.r.o.pdf");
+});
+
+test("název souboru od prosince: RR-MM-DD_NN", () => {
+  assert.equal(L.fileName("2026-12", 3, "pdf", "", "2026-12-14"), "26-12-14_03.pdf");
+  assert.equal(L.fileName("2026-12", 3, "pdf", "finální faktura", "2026-12-14"), "26-12-14_03_finální faktura.pdf");
+  assert.equal(L.fileName("2026-11", 7, "pdf", "", "2026-11-20"), "2026-11_07.pdf"); // listopad a starší beze změny
+  assert.equal(L.rebaseFileName("2026-12_02.jpg", "26-12-14_03"), "26-12-14_03.jpg");
+  assert.equal(L.rebaseFileName("26-12-10_01_finální faktura.pdf", "26-12-14_02"), "26-12-14_02_finální faktura.pdf");
+  assert.equal(L.rebaseFileName("faktura.pdf", "26-12-14_02"), "faktura.pdf");
+  assert.equal(L.sheetSerial("2026-12-14"), 46370);
+  assert.equal(L.sheetSerial("1899-12-31"), 1);
+});
+
+test("stav účtu: jen nové firemní platby z účtu a příjmy", () => {
+  const start = { kolik: 18650.8, at: 1765800000000 };
+  const doklady = [
+    { id: "g-1765700000000", kolik: 500, uhrada: "karta" }, // před zadáním stavu
+    { id: "g-1765800001000", kolik: 1000.3, uhrada: "karta" },
+    { id: "g-1765800002000", kolik: 200, uhrada: "pokladna", platil: "Martin" },
+    { id: "g-1765800003000", kolik: 300, uhrada: "karta", osobni: true, mimo: true },
+    { id: "g-1765800004000", kolik: 2000, uhrada: "karta", typ: "vyber" },
+    { id: "list-2026-12-r5", kolik: 999, fromSheet: true },
+  ];
+  const prijmy = [{ id: "gp-1765800005000", kolik: 5000 }, { id: "gp-1765000000000", kolik: 7 }];
+  const b = L.accountBalance(start, doklady, prijmy);
+  assert.equal(b.kolik, 20650.5);
+  assert.equal(b.pohyby, 3);
+  assert.equal(L.accountBalance(null, doklady, prijmy), null);
+});
+
+test("příjem od prosince 2026: RR-MM-DD_PNN", () => {
+  assert.equal(L.incomeFileName("2026-12", 1, "pdf", "2026-12-12"), "26-12-12_P01.pdf");
+  assert.equal(L.incomeFileName("2026-11", 3, "pdf", "2026-11-12"), "2026-11_P03.pdf");
 });

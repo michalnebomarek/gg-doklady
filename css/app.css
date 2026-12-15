@@ -238,3 +238,5 @@ body.no-scroll { overflow: hidden; }
 .steps { padding-left: 20px; font-size: var(--fs-sm); line-height: 1.5; }
 .steps li { margin-bottom: 6px; }
 .block-h { font-size: var(--fs-md); font-weight: 600; margin: var(--sp-5) 0 var(--sp-3); }
+.bal-form input { flex: 1; min-width: 0; }
+.bal-edit { display: block; margin: var(--sp-3) 0 0; font-size: var(--fs-sm); }

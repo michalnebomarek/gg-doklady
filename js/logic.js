@@ -48,15 +48,38 @@ export function extensionOf(fileName = "", mime = "") {
  * fileName("2026-11", 7, "pdf") -> "2026-11_07.pdf"
  * fileName("2026-11", 7, "pdf", "finální faktura") -> "2026-11_07_finální faktura.pdf"
  */
-export function fileName(month, num, ext, suffix = "") {
-  const nn = String(num).padStart(2, "0");
+export function fileName(month, num, ext, suffix = "", kdy = null) {
   const clean = String(suffix || "").replace(BAD_CHARS, "").replace(/\s+/g, " ").trim();
-  return `${month}_${nn}${clean ? "_" + clean : ""}.${ext}`;
+  return `${docBase(month, num, kdy)}${clean ? "_" + clean : ""}.${ext}`;
+}
+
+/** Od prosince 2026 (Michal 2026-12-15) začíná název souboru datem: RR-MM-DD_NN. Starší měsíce RRRR-MM_NN. */
+export const DATE_NAMES_FROM = "2026-12";
+
+/** Začátek názvu souboru dokladu: "26-12-14_03" (od prosince 2026) nebo "2026-11_07" (starší). */
+export function docBase(month, num, kdy = null) {
+  const nn = String(num).padStart(2, "0");
+  if (kdy && month >= DATE_NAMES_FROM && /^\d{4}-\d{2}-\d{2}$/.test(kdy)) return `${kdy.slice(2)}_${nn}`;
+  return `${month}_${nn}`;
+}
+
+/** Název souboru s novým začátkem (číslo / datum), zbytek (dovětek, přípona) zůstane. Cizí názvy beze změny. */
+export function rebaseFileName(name, base) {
+  const m = /^(\d{4}-\d{2}_\d{2,}|\d{2}-\d{2}-\d{2}_\d{2,})(?=[_.]|$)/.exec(String(name));
+  return m ? base + String(name).slice(m[0].length) : name;
+}
+
+/** Datum "RRRR-MM-DD" jako číslo dne pro Google Sheets (pak ho Sheets ukáže podle formátu buňky). */
+export function sheetSerial(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+  if (!m) return iso;
+  return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(1899, 11, 30)) / 86400000);
 }
 
 /** Název souboru příjmu: RRRR-MM_P_NN.ext (vlastní řada, aby se nepletla s doklady). */
-export function incomeFileName(month, num, ext) {
-  return `${month}_P${String(num).padStart(2, "0")}.${ext}`;
+export function incomeFileName(month, num, ext, kdy = null) {
+  const base = kdy && month >= DATE_NAMES_FROM && /^\d{4}-\d{2}-\d{2}$/.test(kdy) ? kdy.slice(2) : month;
+  return `${base}_P${String(num).padStart(2, "0")}.${ext}`;
 }
 
 /** Normalizace textu pro porovnávání: malá písmena, bez diakritiky, jen písmena a čísla. */
@@ -279,5 +302,33 @@ export function numberByDate(rows, payDate) {
 /** Název souboru faktury, která čeká na zaplacení: "k zaplacení 2026-12-24 Shoptet.pdf" */
 export function unpaidFileName(splatnost, co, ext, suffix = "") {
   const clean = (s) => String(s || "").replace(BAD_CHARS, "").replace(/\s+/g, " ").trim().slice(0, 60).replace(/[.\s]+$/, "");
-  return `k zaplacení ${splatnost} ${clean(co)}${suffix ? " " + clean(suffix) : ""}.${ext}`;
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(String(splatnost || "")) ? String(splatnost).slice(2) : splatnost;
+  return `k zaplacení ${d} ${clean(co)}${suffix ? " " + clean(suffix) : ""}.${ext}`;
+}
+
+/** Kdy appka záznam vytvořila (id končí časem v ms, např. g-1765800000000). */
+export function createdAt(id) {
+  const m = /(\d{12,})$/.exec(String(id || ""));
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Stav účtu: ručně zadaný stav (start = { kolik, at }) mínus firemní platby z účtu
+ * (karta, převod, výběr hotovosti; ne pokladna a ne osobní) plus příjmy, které appka
+ * zapsala po zadání stavu. Bere aktuální hodnoty, takže úprava i smazání dokladu se projeví.
+ */
+export function accountBalance(start, doklady = [], prijmy = []) {
+  if (!start || start.kolik == null) return null;
+  const after = (x) => createdAt(x.id) > Number(start.at || 0);
+  let v = Number(start.kolik) || 0, out = 0, inc = 0, n = 0;
+  for (const d of doklady) {
+    if (d.fromSheet || !after(d) || d.osobni || d.mimo || d.uhrada === "pokladna") continue;
+    out += Number(d.kolik) || 0; n++;
+  }
+  for (const p of prijmy) {
+    if (!after(p)) continue;
+    inc += Number(p.kolik) || 0; n++;
+  }
+  v = v - out + inc;
+  return { kolik: Math.round(v * 100) / 100, start: Number(start.kolik), at: start.at, vydaje: Math.round(out * 100) / 100, prijmy: Math.round(inc * 100) / 100, pohyby: n };
 }

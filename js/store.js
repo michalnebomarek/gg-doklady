@@ -4,7 +4,7 @@
 
 import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { demoData } from "./demo-data.js";
-import { learn, monthOf, nextNumber, numberByDate } from "./logic.js";
+import { accountBalance, docBase, learn, monthOf, nextNumber, numberByDate, rebaseFileName } from "./logic.js";
 
 const KEY = "gg-doklady-demo-v3";
 
@@ -81,10 +81,9 @@ export class DemoStore {
     const nums = own.map((d) => Number(d.num)).sort((a, b) => a - b);
     const sorted = [...own].sort((a, b) => (a.kdy < b.kdy ? -1 : a.kdy > b.kdy ? 1 : a.num - b.num));
     sorted.forEach((d, i) => {
-      if (Number(d.num) === nums[i]) return;
-      const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(nums[i]).padStart(2, "0")}`;
-      d.files = (d.files || []).map((f) => ({ ...f, name: String(f.name).startsWith(from) ? to + String(f.name).slice(from.length) : f.name }));
       d.num = nums[i];
+      // název souboru podle čísla (a od prosince 2026 podle data: RR-MM-DD_NN)
+      d.files = (d.files || []).map((f) => ({ ...f, name: rebaseFileName(String(f.name), docBase(month, d.num, d.kdy)) }));
     });
   }
 
@@ -119,6 +118,7 @@ export class DemoStore {
       const to = `${d.month}_${String(x.num).padStart(2, "0")}`;
       x.files = (x.files || []).map((f) => ({ ...f, name: String(f.name).replace(from, to) }));
     }
+    this.resequence(d.month);
     this.save();
   }
 
@@ -226,6 +226,15 @@ export class DemoStore {
     this.db.prijmy.push(rec);
     this.save();
     return rec;
+  }
+
+  async balance() {
+    return accountBalance(this.db.zustatek, this.db.doklady, this.db.prijmy);
+  }
+
+  async setBalance(kolik) {
+    this.db.zustatek = { kolik: Number(kolik), at: Date.now() };
+    this.save();
   }
 
   async categories() {

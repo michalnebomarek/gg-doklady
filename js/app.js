@@ -128,7 +128,7 @@ async function viewNovy() {
     return;
   }
   const files = [...state.pending];
-  const [cats, akce, people, all] = await Promise.all([store.categories(), store.akce(), store.people(), store.allDoklady()]);
+  let [cats, akce, people, all] = await Promise.all([store.categories(), store.akce(), store.people(), store.allDoklady()]);
   const histCat = all.map((d) => ({ co: d.co, value: d.kategorie }));
   const histAkce = all.map((d) => ({ co: d.co, value: d.akce }));
 
@@ -286,7 +286,7 @@ async function viewNovy() {
     const month = monthOf(form.kdy);
     const folder = form.uhrada === "pokladna" ? "Pokladna" : "Karta";
     const merging = mergeable() && form.merge;
-    const names = merging ? [fileName(month, form.num, "pdf")] : files.map((x, i) => fileName(month, form.num, extensionOf(x.name, x.type), form.suffixes[i]));
+    const names = merging ? [fileName(month, form.num, "pdf", "", form.kdy)] : files.map((x, i) => fileName(month, form.num, extensionOf(x.name, x.type), form.suffixes[i], form.kdy));
     $view.innerHTML = h`
       <main class="nopad-b">
         <button type="button" class="back plain" data-act="cancel">${ICON.left}zpět</button>
@@ -416,11 +416,11 @@ async function viewNovy() {
     let saveFiles = files;
     if (mergeable() && form.merge) {
       document.querySelector("[data-act=save]").textContent = "spojuju fotky…";
-      saveFiles = [await imagesToPdf(files, fileName(month, saveNum, "pdf"))];
+      saveFiles = [await imagesToPdf(files, fileName(month, saveNum, "pdf", "", form.kdy))];
     }
     document.querySelector("[data-act=save]").textContent = store.mode === "demo" ? "ukládám…" : "nahrávám na disk…";
     const fileRecs = await Promise.all(saveFiles.map(async (x, i) => ({
-      name: fileName(month, saveNum, extensionOf(x.name, x.type), form.suffixes[i]),
+      name: fileName(month, saveNum, extensionOf(x.name, x.type), form.suffixes[i], form.kdy),
       mime: x.type,
       size: x.size,
       thumb: await makeThumb(x),
@@ -455,13 +455,15 @@ async function viewNovy() {
     if (kind === "kat") {
       const name = await store.addCategory(input.value);
       if (!name) return input.focus();
+      cats = await store.categories(); // nový seznam, jinak by se nová kategorie v nabídce neukázala
       form.kategorie = name; form.katTouched = true; form.addingKat = false;
-      toast(`kategorie „${name}“ je připravená`);
+      toast(`kategorie „${name}“ přidaná`);
     } else {
       const name = await store.addAkce(input.value);
       if (!name) return input.focus();
+      akce = await store.akce();
       form.akce = name; form.akceTouched = true; form.addingAkce = false;
-      toast(`akce „${name}“ je připravená`);
+      toast(`akce „${name}“ přidaná`);
     }
     render();
   }
@@ -775,9 +777,9 @@ async function addFileTo(id, file) {
   let suffix = state.addSuffix || "";
   const ext = extensionOf(file.name, file.type);
   const taken = new Set((d.files || []).map((x) => x.name));
-  let name = fileName(d.month, d.num, ext, suffix);
+  let name = fileName(d.month, d.num, ext, suffix, d.kdy);
   // nikdy nepřepisujeme: když název existuje, přidáme číslo
-  for (let i = 2; taken.has(name); i++) name = fileName(d.month, d.num, ext, `${suffix || "soubor"} ${i}`);
+  for (let i = 2; taken.has(name); i++) name = fileName(d.month, d.num, ext, `${suffix || "soubor"} ${i}`, d.kdy);
   try {
     await store.addFile(id, { name, mime: file.type, size: file.size, thumb: await makeThumb(file), blob: file });
   } catch (err) {
@@ -940,7 +942,7 @@ async function viewPrijem(month) {
     }
     const m = monthOf(date);
     const num = (await store.prijmy(m)).length + 1;
-    const files = file ? [{ name: incomeFileName(m, num, extensionOf(file.name, file.type)), mime: file.type, size: file.size }] : [];
+    const files = file ? [{ name: incomeFileName(m, num, extensionOf(file.name, file.type), date), mime: file.type, size: file.size }] : [];
     e.target.closest("[data-act]").textContent = "ukládám…";
     await store.addPrijem({ blobs: file ? [file] : [], co, kolik, kdy: date, akce: [NEW, ""].includes(document.getElementById("akce").value) ? null : document.getElementById("akce").value, pozn: document.getElementById("pozn").value.trim(), files });
     toast("příjem uložen");
@@ -951,7 +953,7 @@ async function viewPrijem(month) {
 /** Celkový přehled: faktury k zaplacení, náklady po měsících (firemní a osobní), příjmy. */
 async function viewPrehled() {
   $view.innerHTML = `<main><h1 class="title">přehled</h1><p class="muted">načítám měsíce z tabulky…</p></main>`;
-  const [all, mi, prijmyAll, faktury, ocekavane] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.faktury(), store.ocekavane()]);
+  const [all, mi, prijmyAll, faktury, ocekavane, bal] = await Promise.all([store.allMonthDoklady(), store.masterIncome().catch(() => null), store.allPrijmy(), store.faktury(), store.ocekavane(), store.balance ? store.balance() : null]);
   const by = new Map();
   for (const d of all) {
     const m = d.month || monthOf(d.kdy);
@@ -972,6 +974,7 @@ async function viewPrehled() {
     <h1 class="title">přehled</h1>
     ${fakturyHtml(faktury)}
     ${ocekavaneHtml(ocekavane)}
+    ${balanceHtml(bal)}
     <h2 class="block-h">náklady</h2>
     ${[...years].map(([y, t]) => `<div class="summary"><div class="total num">${f.kc(t.firm)} <small>· firemní ${y}</small></div>
       <div class="split"><span>osobní <b class="num">${f.kc(t.os)}</b></span><span>dohromady <b class="num">${f.kc(t.firm + t.os)}</b></span></div></div>`).join("")}
@@ -986,6 +989,43 @@ async function viewPrehled() {
         ${masterIncomeList(mi)}
       </div>` : ""}
   </main>`;
+  $view.onclick = async (e) => {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "bal-edit") {
+      document.getElementById("bal-form").hidden = false;
+      document.getElementById("bal-input").focus();
+    }
+    if (act === "bal-save") {
+      const v = parseAmount(document.getElementById("bal-input").value);
+      if (v == null || Number.isNaN(v)) return toast("napiš částku, třeba 18 650,80");
+      e.target.disabled = true;
+      try { await store.setBalance(v); } catch (err) { e.target.disabled = false; return toast(err.message); }
+      toast("stav účtu uložený");
+      viewPrehled();
+    }
+  };
+  $view.onkeydown = (e) => {
+    if (e.key === "Enter" && e.target.id === "bal-input") { e.preventDefault(); document.querySelector("[data-act=bal-save]")?.click(); }
+  };
+}
+
+/** Stav účtu nad náklady: ručně zadaný stav + nové firemní doklady a příjmy. */
+function balanceHtml(bal) {
+  if (!store.balance) return "";
+  const form = h`<div class="hrow mt bal-form" id="bal-form" ${bal ? "hidden" : ""}>
+      <input id="bal-input" inputmode="decimal" autocomplete="off" placeholder="stav podle banky, Kč" aria-label="stav účtu podle banky">
+      <button type="button" class="btn small" data-act="bal-save">uložit</button>
+    </div>`;
+  if (!bal) return h`<h2 class="block-h">stav účtu</h2>
+    <div class="summary"><p class="muted">zadej jednou aktuální stav podle banky, dál ho appka upravuje sama podle nových firemních dokladů a příjmů.</p>${form}</div>`;
+  const since = new Date(bal.at);
+  const sinceText = `${since.getDate()}. ${since.getMonth() + 1}.`;
+  return h`<h2 class="block-h">stav účtu</h2>
+    <div class="summary"><div class="total num">${f.kc(bal.kolik)}</div>
+      <div class="split"><span>od ${sinceText} <b class="num">${f.kc(bal.start)}</b></span>${bal.vydaje ? `<span>platby <b class="num">−${f.kc(bal.vydaje)}</b></span>` : ""}${bal.prijmy ? `<span>příjmy <b class="num">+${f.kc(bal.prijmy)}</b></span>` : ""}</div>
+      <button type="button" class="back plain link muted bal-edit" data-act="bal-edit">opravit podle banky</button>
+      ${form}
+    </div>`;
 }
 
 function incomeDueText(days) {

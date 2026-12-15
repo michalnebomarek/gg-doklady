@@ -11,7 +11,7 @@
 import { DEFAULT_AKCE, DEFAULT_CATEGORIES } from "./defaults.js";
 import { folderName, monthLabel, sheetName } from "./format.js";
 import * as G from "./google.js";
-import { incomeFileName, learn, monthOf, nextNumber, numberByDate } from "./logic.js";
+import { accountBalance, DATE_NAMES_FROM, docBase, fileName, incomeFileName, learn, monthOf, nextNumber, numberByDate, rebaseFileName, sheetSerial } from "./logic.js";
 import { cellDate, findLayout, fstr, nextFromRows, parseMasterIncome, parseMasterMonths, personMatch, rowValues, scanMonthRows, sumRanges } from "./sheet-logic.js";
 
 const LOG = "_appka";
@@ -22,7 +22,11 @@ const YELLOW3 = { red: 1, green: 0.949, blue: 0.8 }; // Google „světle žlut�
 const LINK_TEXT = { foregroundColor: { red: 0.067, green: 0.333, blue: 0.8 }, underline: true }; // #1155cc
 const KC = { type: "CURRENCY", pattern: '#,##0.00 "Kč"' };
 const EUR_FMT = { type: "CURRENCY", pattern: '#,##0.00 "€"' };
-const DATE_FMT = { type: "DATE", pattern: "d. m. yyyy" };
+const DATE_FMT_OLD = { type: "DATE", pattern: "d. m. yyyy" }; // listopad 2026 a starší
+const DATE_FMT = { type: "DATE", pattern: "yy-mm-dd" }; // od prosince 2026 (Michal 2026-12-15)
+const dateFmt = (month) => (month && month < DATE_NAMES_FROM ? DATE_FMT_OLD : DATE_FMT);
+/** Hodnoty řádku dokladu, datum jako skutečné datum (číslo dne), ne text. */
+const rowVals = (d, link, sep) => { const v = rowValues(d, link, sep); v[5] = sheetSerial(d.kdy); return v; };
 const CHUNK = 40000;
 // prostý součet jednoho rozsahu nebo buňky: =SUM(C2:C20), =SUM(C1), =SUM(#REF!)
 const SIMPLE_SUM = /^=\s*SUM\(\s*(\$?[A-Z]\$?\d+(\s*:\s*\$?[A-Z]\$?\d+)?|#REF!)\s*\)\s*$/i; // max. znaků JSON v jedné buňce deníku
@@ -153,6 +157,7 @@ export class GoogleStore {
       case "neresit": if (data) db.neresit[id] = data; else delete db.neresit[id]; break;
       case "zapImport": db.zapImport[id] = data; break;
       case "sladeno": db.sladeno = data; break;
+      case "zustatek": db.zustatek = data; break;
       case "migrace": db.migrace = { ...(db.migrace || {}), [id]: true }; break;
       case "naucenoKat": db.learnedCat[data.text] = data.value; break;
       case "naucenoAkce": db.learnedAkce[data.text] = data.value; break;
@@ -284,7 +289,7 @@ export class GoogleStore {
       }
       await this.headerLabels(title, layout, values);
       // nový list appky dostane minimalistický vzhled
-      await G.batchUpdate(this.sid, this.formatRequests(props.sheetId, { headerRow: layout.headerRow, totalRow: layout.headerRow + 1 }, linkCol >= 0 ? [[layout.headerRow + 1, linkCol]] : []));
+      await G.batchUpdate(this.sid, this.formatRequests(props.sheetId, { headerRow: layout.headerRow, totalRow: layout.headerRow + 1 }, linkCol >= 0 ? [[layout.headerRow + 1, linkCol]] : [], month));
     }
     await this.rebuildPrehled();
     return title;
@@ -294,7 +299,7 @@ export class GoogleStore {
    * Minimalistický vzhled měsíčního listu: šedá tučná hlavička, bílé řádky, Celkem tučně s čarou.
    * Mění jen formát (barvy, písmo, čáry, formát čísel), nikdy hodnoty.
    */
-  formatRequests(sheetId, layout, links = []) {
+  formatRequests(sheetId, layout, links = [], month = null) {
     const h = layout.headerRow, t = layout.totalRow;
     const c = layout.cols || { kolik: 2, eur: 3, kdy: 5 };
     const width = Math.max(9, ...Object.values(c).map((x) => x + 1));
@@ -313,7 +318,7 @@ export class GoogleStore {
       ...links.map(([r, col]) => ({ repeatCell: { range: R(r, r + 1, col, col + 1), cell: { userEnteredFormat: { textFormat: LINK_TEXT } }, fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } })),
       fmt(c.kolik, h + 1, t + 1, KC),
       fmt(c.eur, h + 1, t + 1, EUR_FMT),
-      fmt(c.kdy, h + 1, t, DATE_FMT),
+      fmt(c.kdy, h + 1, t, dateFmt(month)),
       ...(h <= 3 ? [{ updateSheetProperties: { properties: { sheetId, gridProperties: { frozenRowCount: h + 1 } }, fields: "gridProperties.frozenRowCount" } }] : []),
     ];
   }
@@ -328,7 +333,7 @@ export class GoogleStore {
       const f = await G.getFormulas(this.sid, G.rng(m.title, "A1:Z"));
       const links = [];
       f.forEach((row, r) => (row || []).forEach((v, c) => { if (/HYPERLINK\(/i.test(String(v))) links.push([r, c]); }));
-      await G.batchUpdate(this.sid, this.formatRequests(this.sheets.get(m.title).sheetId, layout, links));
+      await G.batchUpdate(this.sid, this.formatRequests(this.sheets.get(m.title).sheetId, layout, links, m.month));
       n++;
     }
     return n;
@@ -552,6 +557,10 @@ export class GoogleStore {
   async proplaceno() { return this.db.proplaceno; }
   async uzaverka(month) { return this.db.uzaverky[month] || null; }
 
+  /** Stav účtu (ručně zadaný + nové firemní doklady a příjmy z appky). */
+  async balance() { return accountBalance(this.db.zustatek, this.db.doklady, this.db.prijmy); }
+  async setBalance(kolik) { await this.log("zustatek", "", { kolik: Number(kolik), at: Date.now() }); }
+
   // ---------- zápis dokladu ----------
 
   /** d.files = popisy, d.blobs = soubory k nahrání (ve stejném pořadí). */
@@ -614,9 +623,9 @@ export class GoogleStore {
       { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 3, endColumnIndex: 4 },
         cell: { userEnteredFormat: { numberFormat: EUR_FMT } }, fields: "userEnteredFormat.numberFormat" } },
       { repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 5, endColumnIndex: 6 },
-        cell: { userEnteredFormat: { numberFormat: DATE_FMT } }, fields: "userEnteredFormat.numberFormat" } },
+        cell: { userEnteredFormat: { numberFormat: dateFmt(month) } }, fields: "userEnteredFormat.numberFormat" } },
     ]);
-    await G.updateValues(this.sid, G.rng(title, `A${row1}:I${row1}`), [rowValues(d, d.files?.[0]?.url, this.S)]);
+    await G.updateValues(this.sid, G.rng(title, `A${row1}:I${row1}`), [rowVals(d, d.files?.[0]?.url, this.S)]);
     if (d.files?.[0]?.url) {
       await G.batchUpdate(this.sid, [{ repeatCell: { range: { sheetId: props.sheetId, startRowIndex: at, endRowIndex: at + 1, startColumnIndex: 0, endColumnIndex: 1 },
         cell: { userEnteredFormat: { textFormat: LINK_TEXT } }, fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } }]);
@@ -679,10 +688,9 @@ export class GoogleStore {
   async setNumber(d, nn) {
     const month = d.month;
     const { r, title } = await this.findOwnRow(d); // řádek hledáme ještě podle starého čísla
-    const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(nn).padStart(2, "0")}`;
     const files = [];
     for (const f of d.files || []) {
-      const name = String(f.name).startsWith(from) ? to + String(f.name).slice(from.length) : f.name;
+      const name = rebaseFileName(f.name, docBase(month, nn, d.kdy));
       if (f.id && name !== f.name) { try { await G.renameFile(f.id, name); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přejmenovat: ${e.message}`); } }
       files.push({ ...f, name });
     }
@@ -751,7 +759,8 @@ export class GoogleStore {
       files = moved;
     }
     upd.files = files;
-    await G.updateValues(this.sid, G.rng(title, `B${r.row + 1}:I${r.row + 1}`), [rowValues(upd, files[0]?.url, this.S).slice(1)]);
+    await G.updateValues(this.sid, G.rng(title, `B${r.row + 1}:I${r.row + 1}`), [rowVals(upd, files[0]?.url, this.S).slice(1)]);
+    await this.dateFormatRows(title, d.month, [r.row]);
     if (!d.osobni && (wasP || isP) && (wasP !== isP || d.kolik !== upd.kolik || d.platil !== upd.platil)) {
       const rows = [];
       if (wasP) rows.push([monthLabel(d.month), d.num, `oprava: ${d.co}`, -Number(d.kolik), d.platil || "", d.kdy]);
@@ -761,7 +770,7 @@ export class GoogleStore {
     const { co, kolik, eur, kdy, uhrada, platil, kategorie, akce, pozn } = upd;
     await this.log("doklad", id, { co, kolik, eur, kdy, uhrada, platil, kategorie, akce, pozn, files });
     this.monthCache.delete(d.month);
-    if (kdy !== d.kdy) { try { await this.resequence(d.month); } catch (e) { this.warnings.push(`seřazení podle data se nepovedlo: ${e.message}`); } }
+    { try { await this.resequence(d.month); } catch (e) { this.warnings.push(`seřazení podle data se nepovedlo: ${e.message}`); } }
     try { await this.rebuildPrehled(); } catch { /* nevadí */ }
     return this.db.doklady.find((x) => x.id === id);
   }
@@ -782,7 +791,7 @@ export class GoogleStore {
     const { rows, title, layout } = await this.sheetRows(month, true);
     if (!layout?.std) return 0;
     const own = this.db.doklady.filter((d) => d.month === month && d.num != null);
-    if (own.length < 2) return 0;
+    if (!own.length) return 0;
     const used = new Set();
     const slotOf = new Map();
     for (const d of own) {
@@ -790,62 +799,83 @@ export class GoogleStore {
       if (!r) { this.warnings.push(`doklad ${d.num} (${d.co}) jsem v listu nenašel, pořadí podle data jsem nechal být`); return 0; }
       used.add(r.row); slotOf.set(d.id, r.row);
     }
-    if (rows.some((r) => r.num != null && !used.has(r.row))) return 0; // ručně číslované řádky: nesahat
+    const manual = rows.some((r) => r.num != null && !used.has(r.row)); // ručně číslované řádky: čísla neměnit
     const sorted = [...own].sort((a, b) => (a.kdy < b.kdy ? -1 : a.kdy > b.kdy ? 1 : a.num - b.num));
     const nums = own.map((d) => Number(d.num)).sort((a, b) => a - b);
-    const newNum = new Map(sorted.map((d, i) => [d.id, nums[i]]));
-    if (own.every((d) => newNum.get(d.id) === Number(d.num))) return 0;
+    const newNum = new Map(manual ? own.map((d) => [d.id, Number(d.num)]) : sorted.map((d, i) => [d.id, nums[i]]));
+    const renumber = own.some((d) => newNum.get(d.id) !== Number(d.num));
     // obsah řádků tak, jak je v tabulce
     const rowIdx = [...slotOf.values()];
     const minR = Math.min(...rowIdx), maxR = Math.max(...rowIdx);
     const block = await G.getFormulas(this.sid, G.rng(title, `A${minR + 1}:I${maxR + 1}`));
+    // datum od prosince vždy jako skutečné datum (text „2026-12-14“ nebo „8. 12. 2026“ se převede)
+    const fixDate = (x) => {
+      if (month < DATE_NAMES_FROM || typeof x !== "string") return x;
+      const iso = cellDate(x);
+      return iso ? sheetSerial(iso) : x;
+    };
     // text, který by Sheets při zápisu převedly na číslo nebo datum (např. „12/1“), zůstane textem
     const keepText = (x) => (typeof x === "string" && !x.startsWith("=") && /^[\s\d+\-.,/:]/.test(x) && x.trim() !== "" ? `'${x}` : x);
-    const content = (row) => { const v = (block[row - minR] || []).map(keepText); while (v.length < 9) v.push(""); return v; };
+    const content = (row) => { const v = (block[row - minR] || []).map((x, i) => (i === 5 ? fixDate(x) : keepText(x))); while (v.length < 9) v.push(""); return v; };
+    const textDates = rowIdx.some((r) => typeof (block[r - minR] || [])[5] === "string" && month >= DATE_NAMES_FROM);
     const props = this.sheets.get(title);
-    const writes = [], fmt = [];
-    // každý blok (firemní / osobní) zvlášť: sloty seřazené podle řádku, doklady podle nového čísla
-    for (const mimo of [false, true]) {
-      const group = own.filter((d) => !!d.mimo === mimo);
-      const slots = group.map((d) => slotOf.get(d.id)).sort((a, b) => a - b);
-      const byNum = [...group].sort((a, b) => newNum.get(a.id) - newNum.get(b.id));
-      byNum.forEach((d, k) => {
-        const v = content(slotOf.get(d.id));
-        const nn = newNum.get(d.id);
-        const url = d.files?.[0]?.url;
-        v[0] = url ? `=HYPERLINK(${fstr(url)}${this.S}${nn})` : nn;
-        writes.push({ row: slots[k], v });
-        fmt.push({ repeatCell: { range: { sheetId: props.sheetId, startRowIndex: slots[k], endRowIndex: slots[k] + 1, startColumnIndex: 0, endColumnIndex: 1 },
-          cell: { userEnteredFormat: { textFormat: url ? LINK_TEXT : { foregroundColor: { red: 0.13, green: 0.13, blue: 0.13 }, underline: false } } },
-          fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } });
-      });
+    if (renumber || textDates) {
+      const writes = [], fmt = [];
+      // každý blok (firemní / osobní) zvlášť: sloty seřazené podle řádku, doklady podle nového čísla
+      for (const mimo of [false, true]) {
+        const group = own.filter((d) => !!d.mimo === mimo);
+        const slots = group.map((d) => slotOf.get(d.id)).sort((a, b) => a - b);
+        const byNum = [...group].sort((a, b) => newNum.get(a.id) - newNum.get(b.id));
+        byNum.forEach((d, k) => {
+          const v = content(slotOf.get(d.id));
+          const nn = newNum.get(d.id);
+          const url = d.files?.[0]?.url;
+          v[0] = url ? `=HYPERLINK(${fstr(url)}${this.S}${nn})` : nn;
+          writes.push({ row: slots[k], v });
+          fmt.push({ repeatCell: { range: { sheetId: props.sheetId, startRowIndex: slots[k], endRowIndex: slots[k] + 1, startColumnIndex: 0, endColumnIndex: 1 },
+            cell: { userEnteredFormat: { textFormat: url ? LINK_TEXT : { foregroundColor: { red: 0.13, green: 0.13, blue: 0.13 }, underline: false } } },
+            fields: "userEnteredFormat.textFormat.foregroundColor,userEnteredFormat.textFormat.underline" } });
+        });
+      }
+      // zapisují se jen řádky dokladů appky (souvislé úseky najednou), cizí řádky mezi nimi zůstanou netknuté
+      const ws = writes.sort((a, b) => a.row - b.row);
+      for (let i = 0; i < ws.length;) {
+        let j = i;
+        while (j + 1 < ws.length && ws[j + 1].row === ws[j].row + 1) j++;
+        await G.updateValues(this.sid, G.rng(title, `A${ws[i].row + 1}:I${ws[j].row + 1}`), ws.slice(i, j + 1).map((w) => w.v));
+        i = j + 1;
+      }
+      await G.batchUpdate(this.sid, fmt);
     }
-    // soubory: RRRR-MM_NN… podle nového čísla
-    const changed = own.filter((d) => newNum.get(d.id) !== Number(d.num));
-    const fileUpd = new Map();
-    for (const d of changed) {
-      const from = `${month}_${String(d.num).padStart(2, "0")}`, to = `${month}_${String(newNum.get(d.id)).padStart(2, "0")}`;
+    if (month >= DATE_NAMES_FROM) await this.dateFormatRows(title, month, rowIdx);
+    // soubory: od prosince RR-MM-DD_NN, starší RRRR-MM_NN (podle čísla a data)
+    let changed = 0;
+    for (const d of own) {
+      const nn = newNum.get(d.id);
       const files = [];
+      let diff = false;
       for (const f of d.files || []) {
-        const name = String(f.name).startsWith(from) ? to + String(f.name).slice(from.length) : f.name;
-        if (f.id && name !== f.name) { try { await G.renameFile(f.id, name); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přejmenovat: ${e.message}`); } }
+        const name = rebaseFileName(f.name, docBase(month, nn, d.kdy));
+        if (name !== f.name) {
+          diff = true;
+          if (f.id) { try { await G.renameFile(f.id, name); } catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přejmenovat: ${e.message}`); files.push(f); continue; } }
+        }
         files.push({ ...f, name });
       }
-      fileUpd.set(d.id, files);
+      if (diff || nn !== Number(d.num)) { await this.log("doklad", d.id, { num: nn, files }); changed++; }
     }
-    // zapisují se jen řádky dokladů appky (souvislé úseky najednou), cizí řádky mezi nimi zůstanou netknuté
-    const ws = writes.sort((a, b) => a.row - b.row);
-    for (let i = 0; i < ws.length;) {
-      let j = i;
-      while (j + 1 < ws.length && ws[j + 1].row === ws[j].row + 1) j++;
-      await G.updateValues(this.sid, G.rng(title, `A${ws[i].row + 1}:I${ws[j].row + 1}`), ws.slice(i, j + 1).map((w) => w.v));
-      i = j + 1;
-    }
-    await G.batchUpdate(this.sid, fmt);
-    for (const d of changed) await this.log("doklad", d.id, { num: newNum.get(d.id), files: fileUpd.get(d.id) });
     this.monthCache.delete(month);
-    return changed.length;
+    return changed;
   }
+
+  /** Formát data ve sloupci F u daných řádků (od prosince RR-MM-DD). */
+  async dateFormatRows(title, month, rowIdx) {
+    const props = this.sheets.get(title);
+    if (!props || !rowIdx.length) return;
+    await G.batchUpdate(this.sid, rowIdx.map((r) => ({ repeatCell: { range: { sheetId: props.sheetId, startRowIndex: r, endRowIndex: r + 1, startColumnIndex: 5, endColumnIndex: 6 },
+      cell: { userEnteredFormat: { numberFormat: dateFmt(month) } }, fields: "userEnteredFormat.numberFormat" } })));
+  }
+
 
   /** Oprava data podle výpisu (po potvrzení uživatelem): sloupec F v měsíčním listu. */
   async fixDate(id, kdy) {
@@ -853,7 +883,7 @@ export class GoogleStore {
     if (!d) throw new Error("doklad nenalezen");
     const { rows, title } = await this.sheetRows(d.month, true);
     const r = rows.find((x) => x.num === Number(d.num));
-    if (r) await G.updateValues(this.sid, G.rng(title, `F${r.row + 1}`), [[kdy]]);
+    if (r) { await G.updateValues(this.sid, G.rng(title, `F${r.row + 1}`), [[sheetSerial(kdy)]]); await this.dateFormatRows(title, d.month, [r.row]); }
     await this.log("doklad", id, { kdy, kdyPuvodne: d.kdyPuvodne || d.kdy });
     this.monthCache.delete(d.month);
     try { await this.resequence(d.month); } catch (e) { this.warnings.push(`seřazení podle data se nepovedlo: ${e.message}`); }
@@ -899,7 +929,7 @@ export class GoogleStore {
     const id = `f-${Date.now()}`;
     const full = { ...rec, files, id };
     await G.appendValues(this.sid, G.rng(this.N("K zaplacení"), "A:K"), [[
-      rec.splatnost, rec.co, rec.kolik, rec.eur ?? "", rec.kategorie || "", rec.akce || "", rec.pozn || "",
+      sheetSerial(rec.splatnost), rec.co, rec.kolik, rec.eur ?? "", rec.kategorie || "", rec.akce || "", rec.pozn || "",
       files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", "", "", id,
     ]]);
     await this.log("faktura", id, stripThumbs(full));
@@ -934,7 +964,7 @@ export class GoogleStore {
     const files = [];
     for (const [i, f] of (fa.files || []).entries()) {
       const ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() || "pdf";
-      const name = `${month}_${String(num).padStart(2, "0")}${i ? `_${f.suffix || `soubor ${i + 1}`}` : ""}.${ext}`;
+      const name = fileName(month, num, ext, i ? f.suffix || `soubor ${i + 1}` : "", pay.kdy);
       if (f.id) {
         try { const res = await G.moveFile(f.id, name, folderId, f.folder); files.push({ ...f, name: res.name, url: res.webViewLink || f.url, folder: folderId }); continue; }
         catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přesunout: ${e.message}. zůstal ve složce K zaplacení.`); }
@@ -965,7 +995,7 @@ export class GoogleStore {
     try {
       const r = await this.fakturaRow(id);
       if (r) await G.updateValues(this.sid, G.rng(this.N("K zaplacení"), `H${r}:J${r}`), [[
-        files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", pay.kdy, `${monthLabel(month)} č. ${num}`,
+        files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", sheetSerial(pay.kdy), `${monthLabel(month)} č. ${this.db.doklady.find((x) => x.id === dId)?.num ?? num}`,
       ]]);
     } catch (e) { this.warnings.push(`v listu K zaplacení se nepodařilo označit zaplacení: ${e.message}`); }
     try { await this.rebuildPrehled(); } catch { /* nevadí */ }
@@ -1067,7 +1097,7 @@ export class GoogleStore {
     const id = `o-${Date.now()}`;
     const full = { ...rec, files, id };
     await G.appendValues(this.sid, G.rng(this.N("Očekávané příjmy"), "A:J"), [[
-      rec.splatnost, rec.co, rec.kolik, rec.vs || "", rec.akce || "", rec.pozn || "",
+      sheetSerial(rec.splatnost), rec.co, rec.kolik, rec.vs || "", rec.akce || "", rec.pozn || "",
       files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", "", "", id,
     ]]);
     await this.log("ocekavany", id, full);
@@ -1086,7 +1116,7 @@ export class GoogleStore {
       const folderId = await this.prijmyFolder(month);
       for (const [i, f] of x.files.entries()) {
         const ext = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1]?.toLowerCase() || "pdf";
-        const name = incomeFileName(month, num, ext).replace(`.${ext}`, `${i ? `_soubor ${i + 1}` : ""}.${ext}`);
+        const name = incomeFileName(month, num, ext, pay.kdy).replace(`.${ext}`, `${i ? `_soubor ${i + 1}` : ""}.${ext}`);
         try { const r = await G.moveFile(f.id, name, folderId, f.folder); files.push({ ...f, name: r.name, url: r.webViewLink || f.url, folder: folderId }); }
         catch (e) { this.warnings.push(`soubor ${f.name} se nepodařilo přesunout: ${e.message}. zůstal ve složce Očekávané příjmy.`); files.push(f); }
       }
@@ -1100,7 +1130,7 @@ export class GoogleStore {
     try {
       const r = await this.ocekavanyRow(id);
       if (r) await G.updateValues(this.sid, G.rng(this.N("Očekávané příjmy"), `G${r}:I${r}`), [[
-        files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", pay.kdy, `${monthLabel(month)} č. P${num}`,
+        files[0]?.url ? `=HYPERLINK(${fstr(files[0].url)}${this.S}${fstr(files[0].name)})` : "", sheetSerial(pay.kdy), `${monthLabel(month)} č. P${num}`,
       ]]);
     } catch (e) { this.warnings.push(`v listu Očekávané příjmy se nepodařilo označit platbu: ${e.message}`); }
     try { await this.rebuildPrehled(); } catch { /* nevadí */ }
