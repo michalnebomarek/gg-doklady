@@ -35,7 +35,10 @@ export function googleSection() {
     ${cfg.sheetId ? `<p class="small"><span class="dot pokladna"></span>tabulka: ${esc(cfg.sheetName)}</p>` : ""}
     ${cfg.rootFolderId ? `<p class="small"><span class="dot pokladna"></span>složka: ${esc(cfg.rootFolderName)}</p>` : ""}
     <div id="g-msg"></div>
+    <div class="hrow wrap">
+    <button class="btn sec small" data-g="checkkey">otestovat klíč</button>
     <button class="btn small" data-g="connect">${cfg.sheetId && cfg.rootFolderId ? "přepnout na google" : "přihlásit se googlem a vybrat tabulku"}</button>
+    </div>
   </section>`;
 }
 
@@ -52,11 +55,14 @@ export async function handleGoogleClick(e, rerender) {
   try {
     if (act === "connect") {
       const clientId = document.getElementById("g-client").value.trim();
-      const apiKey = document.getElementById("g-key").value.trim();
+      const apiKey = G.cleanKey(document.getElementById("g-key").value);
       const appId = document.getElementById("g-app").value.trim();
       if (!/\.apps\.googleusercontent\.com$/.test(clientId)) return msg("Client ID má končit na .apps.googleusercontent.com"), true;
       if (!apiKey || !/^\d+$/.test(appId)) return msg("vyplň API klíč a číslo projektu (jen číslice)"), true;
       G.saveConfig({ clientId, apiKey, appId });
+      b.textContent = "kontroluju klíč…";
+      const k = await G.checkApiKey(apiKey, appId);
+      if (!k.ok) { b.textContent = "zkusit znovu"; return msg(k.text), true; }
       b.textContent = "přihlašuju…";
       msg("otevřelo se okno Googlu. přihlas se a povol přístup. když okno nevidíš, povol pro tuhle stránku vyskakovací okna.", "warn");
       await G.getToken(true);
@@ -77,6 +83,14 @@ export async function handleGoogleClick(e, rerender) {
       await startGoogle();
       toast("připojeno ke googlu");
       location.hash = "#/";
+      return true;
+    }
+    if (act === "checkkey") {
+      const apiKey = G.cleanKey(document.getElementById("g-key").value);
+      const appId = document.getElementById("g-app").value.trim();
+      msg("ptám se Googlu…", "warn");
+      const k = await G.checkApiKey(apiKey, appId);
+      msg(k.text, k.ok ? "ok" : "err");
       return true;
     }
     if (act === "sheet") {

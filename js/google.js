@@ -139,6 +139,54 @@ export async function api(url, { method = "GET", body, headers = {}, raw = false
   return raw ? res : res.status === 204 ? null : res.json();
 }
 
+// ---------- kontrola API klíče ----------
+
+/** Odstraní mezery a neviditelné znaky, které se občas zkopírují s klíčem. */
+export function cleanKey(k) {
+  return String(k || "").replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]/g, "");
+}
+
+/**
+ * Ověří API klíč přímo u Googlu (bez přihlášení, žádná data). Zeptá se Drive API
+ * na neexistující soubor a podle odpovědi pozná, jestli je klíč platný,
+ * jestli ho Google pustí z téhle adresy a z jakého je projektu.
+ * Vrací { ok, text, project }.
+ */
+export async function checkApiKey(key = loadConfig().apiKey, appId = loadConfig().appId) {
+  key = cleanKey(key);
+  if (!/^AIza[0-9A-Za-z_-]{35}$/.test(key)) {
+    return { ok: false, text: `klíč nemá správný tvar (má začínat AIza a mít 39 znaků, tenhle má ${key.length}). zkopíruj ho znovu tlačítkem „Show key“ v Google Cloud.` };
+  }
+  let body = {};
+  try {
+    const r = await fetch(`${DRIVE}/files/gg-doklady-test-klice?key=${encodeURIComponent(key)}`);
+    body = await r.json().catch(() => ({}));
+  } catch {
+    return { ok: false, text: "nepodařilo se spojit s Googlem. zkontroluj internet." };
+  }
+  const err = body.error || {};
+  const details = err.details || [];
+  const info = details.find((d) => d.reason) || {};
+  const reason = info.reason || (err.errors && err.errors[0] && err.errors[0].reason) || "";
+  const consumer = (info.metadata && info.metadata.consumer) || "";
+  const project = (consumer.match(/projects\/(\d+)/) || [])[1] || "";
+  const other = project && appId && project !== String(appId)
+    ? ` pozor: klíč patří projektu číslo ${project}, ale v appce máš číslo ${appId}. klíč a číslo musí být ze stejného projektu.`
+    : "";
+  if (reason === "API_KEY_INVALID" || /API key not valid/i.test(err.message || "")) {
+    return { ok: false, text: "Google tenhle klíč nezná. buď je v něm překlep, nebo byl smazaný či znovu vygenerovaný. v Google Cloud > Credentials klikni u klíče na „Show key“ a zkopíruj ho znovu." };
+  }
+  if (reason === "API_KEY_HTTP_REFERRER_BLOCKED") {
+    return { ok: false, project, text: `klíč je platný, ale Google ho z téhle adresy nepustí. u klíče v „Application restrictions > Websites“ musí být přesně https://michalnebomarek.github.io/*${other}` };
+  }
+  if (reason === "API_KEY_ANDROID_APP_BLOCKED" || reason === "API_KEY_IOS_APP_BLOCKED" || reason === "API_KEY_IP_ADDRESS_BLOCKED") {
+    return { ok: false, project, text: `klíč má špatný typ omezení. v „Application restrictions“ zvol „Websites“ (ne Android, iOS ani IP).${other}` };
+  }
+  // SERVICE_BLOCKED = klíč je platný, jen nesmí na Drive (smí jen na Picker) – to je v pořádku.
+  // 404 / SERVICE_DISABLED / chybějící přihlášení = klíč prošel kontrolou.
+  return { ok: !other, project, text: other ? other.trim() : `klíč je v pořádku${project ? ` (projekt ${project})` : ""}.` };
+}
+
 // ---------- Google Picker ----------
 
 /**
@@ -166,7 +214,7 @@ export async function pick(kind, title) {
     const builder = new g.PickerBuilder()
       .addView(view)
       .setOAuthToken(tok)
-      .setDeveloperKey(cfg.apiKey)
+      .setDeveloperKey(cleanKey(cfg.apiKey))
       .setAppId(cfg.appId)
       .setLocale("cs")
       .setTitle(title)
