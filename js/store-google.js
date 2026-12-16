@@ -1454,7 +1454,8 @@ export class GoogleStore {
       return;
     }
     // Přehled bez „Aktuálně na účtu“, ale s poznámkou starší appky = přegenerovala ho starší verze → vrátit ze zálohy
-    const generated = rows.some((r) => (r || []).some((v) => String(v).startsWith("aktualizuje appka gg doklady")));
+    // (poznámka pod nadpisem: „aktualizuje appka gg doklady…“ od 0.10.1, dřív „generuje appka gg doklady…“)
+    const generated = rows.slice(0, 4).some((r) => (r || []).some((v) => /^(aktualizuje|generuje) appka gg doklady/.test(String(v).trim())));
     if (!backup || !generated) return;
     const old = this.sheets.get(PR);
     const res = await G.batchUpdate(this.sid, [
