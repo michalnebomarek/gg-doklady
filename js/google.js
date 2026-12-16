@@ -340,6 +340,10 @@ export async function updateValues(sheetId, range, values) {
   return api(`${SHEETS}/${sheetId}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { range, values } });
 }
 
+export async function batchUpdateValues(sheetId, data) {
+  return api(`${SHEETS}/${sheetId}/values:batchUpdate`, { method: "POST", body: { valueInputOption: "USER_ENTERED", data } });
+}
+
 export async function appendValues(sheetId, range, values, raw = false) {
   return api(`${SHEETS}/${sheetId}/values/${encodeURIComponent(range)}:append?valueInputOption=${raw ? "RAW" : "USER_ENTERED"}&insertDataOption=INSERT_ROWS`, { method: "POST", body: { values } });
 }
