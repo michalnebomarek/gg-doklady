@@ -79,7 +79,7 @@ const EUR_TOLERANCE = 0.05; // u plateb v EUR se kurz banky může lišit (5 %)
  *   missingInBank: [doklad],        // doklady placené kartou, které ve výpisu nejsou
  * }
  */
-export function reconcile(txs, { doklady = [], prijmy = [], zapujcky = [], resolved = {} }, period = null) {
+export function reconcile(txs, { doklady = [], prijmy = [], zapujcky = [], vyrovnani = [], resolved = {} }, period = null) {
   const matched = [];
   const used = new Set();
   const pending = [];
@@ -95,6 +95,8 @@ export function reconcile(txs, { doklady = [], prijmy = [], zapujcky = [], resol
   const outgoing = [];
   for (const d of doklady) if (d.uhrada !== "pokladna") outgoing.push({ kind: d.typ === "vyber" ? "vyber" : "doklad", item: d, amount: Number(d.kolik), date: d.kdy, eur: d.eur, vs: d.vs, key: `d:${d.id}` });
   for (const z of zapujcky) for (const s of z.splatky || []) outgoing.push({ kind: "splatka", item: { ...s, zapujcka: z }, amount: Number(s.kolik), date: s.kdy, key: `s:${z.id}:${s.id}` });
+  // vyrovnání firmy s námi zaplacené z účtu (do „chybí ve výpisu“ nepatří, jako splátky)
+  for (const v of vyrovnani) if (v.ucet) outgoing.push({ kind: "splatka", item: { ...v, vyrovnani: true }, amount: Number(v.kolik), date: v.kdy, key: `v:${v.id}` });
   const incoming = [];
   for (const p of prijmy) incoming.push({ kind: "prijem", item: p, amount: Number(p.kolik), date: p.kdy, vs: p.vs, key: `p:${p.id}` });
   for (const z of zapujcky) incoming.push({ kind: "zapujcka", item: z, amount: Number(z.kolik), date: z.kdy, key: `z:${z.id}` });

@@ -188,3 +188,13 @@ test("platba označená „nezapisovat“ se spáruje s dokladem, když existuje
   assert.equal(r.missingInBank.length, 0);
   assert.equal(r.unmatchedTx.length, 0);
 });
+
+test("vyrovnání z účtu se spáruje s platbou ve výpisu", async () => {
+  const { reconcile } = await import("../js/bank.js");
+  const txs = [{ id: "t1", amount: -3000, date: "2026-12-20", name: "Martin" }];
+  const r = reconcile(txs, { vyrovnani: [{ id: "v-1", who: "Martin", kolik: 3000, kdy: "2026-12-20", ucet: true }] });
+  assert.equal(r.unmatchedTx.length, 0);
+  assert.equal(r.missingInBank.length, 0);
+  const r2 = reconcile(txs, { vyrovnani: [{ id: "v-1", who: "Martin", kolik: 3000, kdy: "2026-12-20", ucet: false }] });
+  assert.equal(r2.unmatchedTx.length, 1);
+});

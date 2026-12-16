@@ -189,3 +189,15 @@ test("hledání v dokladech", () => {
   assert.deepEqual(L.searchDoklady(d, "300").map((x) => x.id), ["b"]);
   assert.deepEqual(L.searchDoklady(d, "software hosting").map((x) => x.id), ["b"]);
 });
+
+test("vyrovnání firmy: dluh a stav účtu", () => {
+  const st = L.debts(["Michal", "Martin"], [{ who: "Martin", kolik: 5000 }], new Map([["Michal", 1200]]), [
+    { id: "v-1800000000000", who: "Martin", kolik: 3000, ucet: true },
+  ]);
+  assert.deepEqual(st.find((s) => s.who === "Martin"), { who: "Martin", list: 5000, pokladna: 0, vyrovnano: 3000, zbyva: 2000 });
+  assert.equal(st.find((s) => s.who === "Michal").zbyva, 1200);
+  const start = { kolik: 10000, at: 1700000000000 };
+  assert.equal(L.accountBalance(start, [], [], [{ id: "v-1800000000000", kolik: 3000, ucet: true }]).kolik, 7000);
+  assert.equal(L.accountBalance(start, [], [], [{ id: "v-1800000000000", kolik: 3000, ucet: false }]).kolik, 10000);
+  assert.equal(L.accountBalance(start, [], [], [{ id: "v-1600000000000", kolik: 3000, ucet: true }]).kolik, 10000);
+});

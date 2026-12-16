@@ -2,7 +2,7 @@
 import * as f from "./format.js";
 import {
   duplicateNumbers, extensionOf, fileName, findDuplicates, searchDoklady, incomeFileName, monthOf,
-  daysUntil, dueText, monthTotals, mostCommonAkce, numberGaps, unpaidFileName, parseAmount, settlement, settlementTotals, suggest,
+  daysUntil, debts, dueText, monthTotals, mostCommonAkce, numberGaps, unpaidFileName, parseAmount, settlement, settlementTotals, suggest,
 } from "./logic.js";
 import { FALLBACK_CATEGORY } from "./defaults.js";
 import { findPaymentQR, pdfPreview } from "./qr.js";
@@ -1192,18 +1192,17 @@ function fakturyHtml(list, bal = null) {
       ${bal ? `<div class="hrow small muted"><span>na účtu po zaplacení</span><span class="num">${f.kc(Math.round((bal.kolik - total) * 100) / 100)}</span></div>` : ""}</div>`;
 }
 
-async function viewVyrovnani() {
-  $view.innerHTML = `<main><h1 class="title">vyrovnání</h1><p class="muted">načítám…</p></main>`;
-  const [allM, paid, sheet] = await Promise.all([store.allMonthDoklady(), store.proplaceno(), store.readSheet ? store.readSheet("Vyrovnání") : null]);
+/** Kolik firma dluží každému z nás (list Vyrovnání + pokladna od prosince − vyrovnání v appce). */
+async function vyrovnaniStav() {
+  const [allM, paid, sheet, vyr, people] = await Promise.all([store.allMonthDoklady(), store.proplaceno(), store.readSheet ? store.readSheet("Vyrovnání") : null, store.vyrovnani ? store.vyrovnani() : [], store.people()]);
   // starší měsíce vyrovnává Michalův list Vyrovnání; appka počítá od prosince 2026
   const all = allM.filter((d) => (d.month || monthOf(d.kdy)) >= "2026-12");
-  const people = await store.people();
   // Michalův list „Vyrovnání“: u každého člověka částka ze sloupce J (zápůjčky se nemíchají)
   const J = 9;
   const fromSheet = [];
   if (sheet) {
     const head = (sheet.txt.find((r) => String(r?.[J] ?? "").trim() && typeof sheet.raw[sheet.txt.indexOf(r)]?.[J] !== "number") || [])[J] || "";
-    sheet.raw.forEach((row, i) => {
+    sheet.raw.forEach((row) => {
       const cells = (row || []).map((v) => String(v ?? "").trim().toLowerCase());
       if (cells.some((v) => /půjč|pujc|vrác|vrac/.test(v))) return;
       const name = people.find((p) => cells.some((v) => personMatch(v, p)));
@@ -1214,24 +1213,52 @@ async function viewVyrovnani() {
   }
   const months = settlement(all);
   const isPaid = (month, who) => paid.find((p) => p.month === month && p.who === who);
-  // dluh = vše z pokladny, co ještě není proplacené
+  // dluh z pokladny = vše, co ještě není proplacené
   const owed = new Map();
   for (const m of months) for (const p of m.people) if (!isPaid(m.month, p.who)) owed.set(p.who, (owed.get(p.who) || 0) + p.total);
-  const totals = settlementTotals(all).map((t) => ({ who: t.who, total: owed.get(t.who) || 0 }));
+  return { stav: debts(people, fromSheet, owed, vyr), months, isPaid, vyr, people };
+}
+
+/** Po změně vyrovnání: zapsat blok do listu Vyrovnání v tabulce. */
+async function syncVyrovnani() {
+  if (!store.writeVyrovnani) return;
+  try { await store.writeVyrovnani((await vyrovnaniStav()).stav); }
+  catch (e) { toast(`do listu Vyrovnání se to nepodařilo zapsat: ${e.message}`); }
+  showWarnings();
+}
+
+async function viewVyrovnani(edit = null) {
+  $view.innerHTML = `<main><h1 class="title">vyrovnání</h1><p class="muted">načítám…</p></main>`;
+  const { stav, months, isPaid, vyr, people } = await vyrovnaniStav();
+  const shown = stav.filter((s) => s.list || s.pokladna || s.vyrovnano || people.includes(s.who));
+  const ed = edit ? vyr.find((v) => v.id === edit) : null;
+  const canVyr = !!store.saveVyrovnani;
   $view.innerHTML = h`
     <main>
       <h1 class="title">vyrovnání</h1>
       <p class="lead">kolik kdo zaplatil ze svého (pokladna) a firma mu to ještě neproplatila.</p>
-      ${(() => {
-        // celkem dlužíme = částka ze sloupce J listu Vyrovnání (do listopadu) + neproplacená pokladna od prosince
-        const names = [...new Set([...fromSheet.map((p) => p.who), ...totals.map((t) => t.who), ...people])];
-        const cards = names.map((who) => {
-          const a = fromSheet.find((p) => p.who === who)?.kolik || 0;
-          const b = totals.find((t) => t.who === who)?.total || 0;
-          return `<div class="person"><small>${esc(who)} · dlužíme</small><b>${f.kc(a + b)}</b><small>list Vyrovnání ${f.kc(a)}${b ? ` + od prosince ${f.kc(b)}` : ""}</small></div>`;
-        });
-        return `<div class="people">${cards.join("")}</div>`;
-      })()}
+      <div class="people">${shown.map((s) => `<div class="person"><small>${esc(s.who)} · dlužíme</small><b>${f.kc(s.zbyva)}</b><small>list Vyrovnání ${f.kc(s.list)}${s.pokladna ? ` + od prosince ${f.kc(s.pokladna)}` : ""}${s.vyrovnano ? ` − vyrovnáno ${f.kc(s.vyrovnano)}` : ""}</small></div>`).join("")}</div>
+      ${canVyr ? h`
+      <button class="btn sec small mt" data-act="vyr-new" ${ed ? "hidden" : ""}>firma se vyrovnala…</button>
+      <section class="card mt vyr-form" id="vyr-form" ${ed ? "" : "hidden"}>
+        <h2>${ed ? "upravit vyrovnání" : "firma se vyrovnala"}</h2>
+        <div class="field"><label for="vyr-who">s kým</label><select id="vyr-who">${shown.map((s) => `<option ${(ed ? ed.who : "") === s.who ? "selected" : ""}>${esc(s.who)}</option>`).join("")}</select></div>
+        <div class="row2">
+          <div class="field"><label for="vyr-kolik">kolik (Kč)</label><input id="vyr-kolik" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${ed ? esc(f.amountInput(ed.kolik)) : ""}"></div>
+          <div class="field"><label for="vyr-kdy">kdy</label><input id="vyr-kdy" type="date" value="${esc(ed ? ed.kdy : f.today())}"></div>
+        </div>
+        <div class="field"><label for="vyr-pozn">jak jsme se vyrovnali</label><input id="vyr-pozn" autocomplete="off" placeholder="např. převodem z účtu, hotově, zápočtem" value="${ed ? esc(ed.pozn || "") : ""}"></div>
+        <label class="tick"><input type="checkbox" id="vyr-ucet" ${!ed || ed.ucet ? "checked" : ""}> zaplaceno z firemního účtu (sníží stav účtu)</label>
+        <p class="muted" id="vyr-po"></p>
+        <div class="hrow mt">
+          <button class="btn small" data-act="vyr-save">potvrdit</button>
+          <button class="btn ghost small" data-act="vyr-cancel">zrušit</button>
+          ${ed ? `<button class="btn ghost small" data-act="vyr-del">smazat</button>` : ""}
+        </div>
+      </section>
+      ${vyr.length ? h`<h2 class="section-h">vyrovnání firmy</h2>
+        <section class="card"><ul class="vyr-list">${vyr.map((v) => `<li><button type="button" class="linkish" data-vyr="${esc(v.id)}"><span>${esc(f.dateShort(v.kdy))} · ${esc(v.who)}${v.pozn ? ` <span class="muted">· ${esc(v.pozn)}</span>` : ""}</span><span class="num">${f.kc(v.kolik)}</span></button></li>`).join("")}</ul>
+        <p class="muted small">klepnutím na řádek ho upravíš.</p></section>` : ""}` : ""}
       <h2 class="section-h">pokladna od prosince 2026</h2>
       ${months.length ? months.map((m) => h`
         <section class="card settle">
@@ -1247,11 +1274,54 @@ async function viewVyrovnani() {
           }).join("")}
         </section>`).join("") : `<div class="empty">nikdo zatím nic neplatil ze svého. krása.</div>`}
     </main>`;
+  // náhled: kolik mu po vyrovnání zbude
+  const preview = () => {
+    const el = document.getElementById("vyr-po");
+    if (!el) return;
+    const who = document.getElementById("vyr-who").value;
+    const kolik = parseAmount(document.getElementById("vyr-kolik").value);
+    const s = stav.find((x) => x.who === who);
+    if (!s || kolik == null) { el.textContent = s ? `teď mu dlužíme ${f.kc(s.zbyva)}` : ""; return; }
+    const before = s.zbyva + (ed && ed.who === who ? Number(ed.kolik) : 0);
+    el.textContent = `teď mu dlužíme ${f.kc(before)}, po vyrovnání zbude ${f.kc(Math.round((before - kolik) * 100) / 100)}`;
+  };
+  if (canVyr) {
+    ["vyr-who", "vyr-kolik"].forEach((id) => document.getElementById(id).addEventListener("input", preview));
+    preview();
+    if (ed) document.getElementById("vyr-form").scrollIntoView({ block: "center" });
+  }
   $view.onclick = async (e) => {
     const b = e.target.closest("button");
     if (!b) return;
+    const act = b.dataset.act;
+    if (act === "vyr-new") { b.hidden = true; document.getElementById("vyr-form").hidden = false; document.getElementById("vyr-kolik").focus(); return; }
+    if (act === "vyr-cancel") { await viewVyrovnani(); return; }
+    if (b.dataset.vyr) { await viewVyrovnani(b.dataset.vyr); return; }
+    if (act === "vyr-save") {
+      const kolik = parseAmount(document.getElementById("vyr-kolik").value);
+      const kdy = document.getElementById("vyr-kdy").value;
+      if (kolik == null || kolik <= 0) { toast("napiš částku"); return; }
+      if (!kdy) { toast("vyber datum"); return; }
+      b.disabled = true;
+      const who = document.getElementById("vyr-who").value;
+      await store.saveVyrovnani({ id: ed?.id, who, kolik, kdy, pozn: document.getElementById("vyr-pozn").value.trim(), ucet: document.getElementById("vyr-ucet").checked });
+      await syncVyrovnani();
+      toast(ed ? "vyrovnání upraveno" : `${who}: vyrovnáno ${f.kc(kolik)}`);
+      await viewVyrovnani();
+      return;
+    }
+    if (act === "vyr-del") {
+      if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "opravdu smazat? klepni znovu"; return; }
+      await store.deleteVyrovnani(ed.id);
+      await syncVyrovnani();
+      toast("vyrovnání smazáno");
+      await viewVyrovnani();
+      return;
+    }
     if (b.dataset.paid) { const [m, who, total] = b.dataset.paid.split("|"); await store.markProplaceno(m, who, Number(total)); toast(`${who}: ${f.monthLabel(m)} proplaceno`); }
     if (b.dataset.unpaid) { const [m, who] = b.dataset.unpaid.split("|"); await store.unmarkProplaceno(m, who); }
+    if (!b.dataset.paid && !b.dataset.unpaid) return;
+    await syncVyrovnani();
     const open = [...document.querySelectorAll(".settle details")].map((d) => d.open);
     await viewVyrovnani();
     document.querySelectorAll(".settle details").forEach((d, i) => (d.open = open[i]));

@@ -23,8 +23,8 @@ function statementMonth(st, fallback) {
 export async function pendingPayments(month) {
   const st = await store.statement(month);
   if (!st) return [];
-  const [resolved, doklady, prijmy, zapujcky] = await Promise.all([store.resolutions(), store.allDoklady(), store.allPrijmy(), store.zapujcky()]);
-  return reconcile(st.txs, { doklady, prijmy, zapujcky, resolved }).unmatchedTx.filter((t) => t.amount < 0);
+  const [resolved, doklady, prijmy, zapujcky, vyrovnani] = await Promise.all([store.resolutions(), store.allDoklady(), store.allPrijmy(), store.zapujcky(), store.vyrovnani ? store.vyrovnani() : []]);
+  return reconcile(st.txs, { doklady, prijmy, zapujcky, vyrovnani, resolved }).unmatchedTx.filter((t) => t.amount < 0);
 }
 
 /** Akce "jiné…" u platby bez dokladu. */
@@ -74,13 +74,13 @@ export function openBez(tx, back = `#/kontrola/${monthOf(tx.date)}`) {
 }
 
 async function checkMonth(month) {
-  const [saved, resolved, doklady, prijmy, zapujcky, uz] = await Promise.all([
-    store.statement(month), store.resolutions(), store.allDoklady(), store.allPrijmy(), store.zapujcky(), store.uzaverka(month),
+  const [saved, resolved, doklady, prijmy, zapujcky, uz, vyrovnani] = await Promise.all([
+    store.statement(month), store.resolutions(), store.allDoklady(), store.allPrijmy(), store.zapujcky(), store.uzaverka(month), store.vyrovnani ? store.vyrovnani() : [],
   ]);
   const isDraft = draft?.month === month;
   const st = isDraft ? draft.st : saved;
   const inMonth = doklady.filter((d) => d.month === month);
-  const res = st ? reconcile(st.txs, { doklady, prijmy, zapujcky, resolved }, { from: `${month}-01`, to: `${month}-31` }) : null;
+  const res = st ? reconcile(st.txs, { doklady, prijmy, zapujcky, vyrovnani, resolved }, { from: `${month}-01`, to: `${month}-31` }) : null;
   const dateIssues = res ? res.matched.filter((m) => m.kind === "doklad" && m.dateDiff !== 0 && !resolved[m.tx.id]?.keepDate) : [];
   const amountIssues = res ? res.matched.filter((m) => m.amountDiff && Math.abs(m.amountDiff) >= 0.01) : [];
   const noFile = inMonth.filter((d) => d.typ !== "vyber" && !d.fromSheet && !(d.files || []).length);

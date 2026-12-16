@@ -328,7 +328,7 @@ export function createdAt(id) {
  * (karta, převod, výběr hotovosti; ne pokladna a ne osobní) plus příjmy, které appka
  * zapsala po zadání stavu. Bere aktuální hodnoty, takže úprava i smazání dokladu se projeví.
  */
-export function accountBalance(start, doklady = [], prijmy = []) {
+export function accountBalance(start, doklady = [], prijmy = [], vyrovnani = []) {
   if (!start || start.kolik == null) return null;
   const after = (x) => createdAt(x.id) > Number(start.at || 0);
   let v = Number(start.kolik) || 0, out = 0, inc = 0, n = 0;
@@ -339,6 +339,11 @@ export function accountBalance(start, doklady = [], prijmy = []) {
   for (const p of prijmy) {
     if (!after(p)) continue;
     inc += Number(p.kolik) || 0; n++;
+  }
+  // vyrovnání firmy s někým z nás, zaplacené z firemního účtu
+  for (const v of vyrovnani) {
+    if (!v.ucet || !after(v)) continue;
+    out += Number(v.kolik) || 0; n++;
   }
   v = v - out + inc;
   return { kolik: Math.round(v * 100) / 100, start: Number(start.kolik), at: start.at, vydaje: Math.round(out * 100) / 100, prijmy: Math.round(inc * 100) / 100, pohyby: n };
@@ -358,4 +363,18 @@ export function searchDoklady(list, query) {
     const hay = norm([d.co, d.kategorie, d.akce, d.pozn, d.platil].filter(Boolean).join(" "));
     return words.length && words.every((w) => hay.includes(w));
   }).sort((a, b) => (String(b.kdy || b.month) > String(a.kdy || a.month) ? 1 : -1));
+}
+
+/**
+ * Kolik firma dluží každému z nás: částka z Michalova listu Vyrovnání (sloupec J, do listopadu 2026)
+ * + neproplacená pokladna od prosince − vyrovnání zadaná v appce.
+ */
+export function debts(people, fromSheet = [], pokladna = new Map(), vyrovnani = []) {
+  const names = [...new Set([...fromSheet.map((p) => p.who), ...pokladna.keys(), ...people, ...vyrovnani.map((v) => v.who)])];
+  return names.map((who) => {
+    const list = Math.round((fromSheet.find((p) => p.who === who)?.kolik || 0) * 100) / 100;
+    const pok = Math.round((pokladna.get(who) || 0) * 100) / 100;
+    const vyr = Math.round(vyrovnani.filter((v) => v.who === who).reduce((a, v) => a + (Number(v.kolik) || 0), 0) * 100) / 100;
+    return { who, list, pokladna: pok, vyrovnano: vyr, zbyva: Math.round((list + pok - vyr) * 100) / 100 };
+  });
 }

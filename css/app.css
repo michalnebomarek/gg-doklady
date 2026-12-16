@@ -251,3 +251,11 @@ body.demo .top .mode { display: inline; }
 .bal-num { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit; display: block; }
 .hrow-h { display: flex; justify-content: space-between; align-items: baseline; }
 .hrow-h .linkish { font-size: var(--fs-sm); font-weight: 400; }
+
+/* vyrovnání firmy */
+.tick { display: flex; gap: var(--sp-2); align-items: center; font-size: 14px; margin: var(--sp-2) 0; }
+.tick input { width: 18px; height: 18px; margin: 0; }
+.vyr-list { list-style: none; margin: 0; padding: 0; }
+.vyr-list li + li { border-top: 1px solid var(--line, #e8eaed); }
+.vyr-list .linkish { display: flex; justify-content: space-between; gap: var(--sp-2); width: 100%; text-align: left; padding: 10px 0; text-decoration: none; color: inherit; }
+.vyr-list .linkish > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }

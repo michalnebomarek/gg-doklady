@@ -229,7 +229,7 @@ export class DemoStore {
   }
 
   async balance() {
-    return accountBalance(this.db.zustatek, this.db.doklady, this.db.prijmy);
+    return accountBalance(this.db.zustatek, this.db.doklady, this.db.prijmy, this.db.vyrovnani || []);
   }
 
   async setBalance(kolik) {
@@ -311,6 +311,24 @@ export class DemoStore {
   }
 
   // ---- zápůjčky od společníků
+
+  async vyrovnani() {
+    return [...(this.db.vyrovnani || [])].sort((a, b) => (a.kdy < b.kdy ? 1 : -1));
+  }
+
+  async saveVyrovnani(v) {
+    const list = (this.db.vyrovnani ||= []);
+    const item = { ...v, id: v.id || `v-${Date.now()}` };
+    const i = list.findIndex((x) => x.id === item.id);
+    if (i >= 0) list[i] = item; else list.push(item);
+    this.save();
+    return item;
+  }
+
+  async deleteVyrovnani(id) {
+    this.db.vyrovnani = (this.db.vyrovnani || []).filter((x) => x.id !== id);
+    this.save();
+  }
 
   async zapujcky() {
     return [...(this.db.zapujcky || [])].sort((a, b) => (a.kdy < b.kdy ? 1 : -1));

@@ -15,6 +15,7 @@ Statická PWA, která přenáší účetní doklady (fotky, PDF) z mobilu / Gmai
 - Stav účtu na Přehledu: Michal ho zadá ručně (deník `zustatek`), appka od té chvíle odečítá nové firemní doklady mimo pokladnu a přičítá nové příjmy (podle času v id záznamu). Částku nedávat do kódu.
 - Měsíční listy: A fa, B Co, C Kolik, D EUR, E Kdo, F Kdy, **G kategorie, H poznámka, I akce** (Michal 2026-12-15: kategorie do G). Každý řádek má odkaz na soubor na Disku.
 - Pokladna = někdo platil ze svého, appka se ptá kdo (seznam v Nastavení). Obrazovka **Vyrovnání** v menu + list Vyrovnání v tabulce.
+- **Vyrovnání firmy** (Michal 2026-12-16): na obrazovce Vyrovnání „firma se vyrovnala…“ (s kým, kolik, kdy, jak, z firemního účtu ano/ne), úprava a smazání klepnutím na řádek. Deník `vyrovnani` / `vyrovnaniSmazano`. Dlužíme = sloupec J listu Vyrovnání + neproplacená pokladna od 12/2026 − vyrovnáno (`debts` v logic.js). Z účtu = sníží stav účtu a páruje se s výpisem. Do Michalova listu Vyrovnání appka píše jen svůj blok vpravo (od sloupce N, v pěti úplně prázdných sloupcích, nadpis „Vyrovnání firmy (zapisuje appka gg doklady)“), který při každé změně přepíše; jeho buňky nemění.
 - **Příjmy** se zadávají taky v appce.
 - Účetní i společníci mají jednu společnou tabulku. Vše se aktualizuje automaticky, žádný export. Master sheet měnit jen po dohodě s Michalem.
 - Gmail: rozšíření do Chromu (v MVP).

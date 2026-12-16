@@ -152,7 +152,7 @@ export class GoogleStore {
 
   async loadLog() {
     const rows = await G.getValues(this.sid, G.rng(LOG, "A2:D"));
-    const db = { doklady: [], prijmy: [], zapujcky: [], people: ["Michal", "Martin", "Václav"], learnedCat: {}, learnedAkce: {}, folders: {}, vypisy: {}, vyreseno: {}, proplaceno: [], uzaverky: {}, neresit: {}, zapImport: {}, faktury: [], ocekavane: [] };
+    const db = { doklady: [], prijmy: [], zapujcky: [], people: ["Michal", "Martin", "Václav"], learnedCat: {}, learnedAkce: {}, folders: {}, vypisy: {}, vyreseno: {}, proplaceno: [], uzaverky: {}, neresit: {}, zapImport: {}, faktury: [], ocekavane: [], vyrovnani: [] };
     const parts = new Map();
     for (const [, kind, id, json] of rows) {
       let data;
@@ -180,6 +180,8 @@ export class GoogleStore {
       case "ocekavany": upsert(db.ocekavane, { ...data, id }); break;
       case "ocekavanySmazan": db.ocekavane = db.ocekavane.filter((x) => x.id !== id); break;
       case "zapujcka": upsert(db.zapujcky, { ...data, id }); break;
+      case "vyrovnani": upsert(db.vyrovnani, { ...data, id }); break;
+      case "vyrovnaniSmazano": db.vyrovnani = db.vyrovnani.filter((x) => x.id !== id); break;
       case "slozky": db.folders[id] = data; break;
       case "vypis": db.vypisy[id] = data; break;
       case "vyreseno": if (data) db.vyreseno[id] = data; else delete db.vyreseno[id]; break;
@@ -651,7 +653,84 @@ export class GoogleStore {
   async uzaverka(month) { return this.db.uzaverky[month] || null; }
 
   /** Stav účtu (ručně zadaný + nové firemní doklady a příjmy z appky). */
-  async balance() { return accountBalance(this.db.zustatek, this.db.doklady, this.db.prijmy); }
+  async balance() { return accountBalance(this.db.zustatek, this.db.doklady, this.db.prijmy, this.db.vyrovnani); }
+
+  // ---------- vyrovnání firmy s námi (Michal 2026-12-16) ----------
+
+  async vyrovnani() { return [...this.db.vyrovnani].sort((a, b) => (a.kdy < b.kdy ? 1 : -1)); }
+
+  /** Nové nebo upravené vyrovnání (stejné id = úprava). Do tabulky ho zapíše writeVyrovnani. */
+  async saveVyrovnani(v) {
+    const item = { who: v.who, kolik: Number(v.kolik), kdy: v.kdy, pozn: v.pozn || "", ucet: !!v.ucet, id: v.id || `v-${Date.now()}` };
+    const { id, ...data } = item;
+    await this.log("vyrovnani", id, data);
+    await this.rebuildPrehled();
+    return item;
+  }
+
+  async deleteVyrovnani(id) {
+    await this.log("vyrovnaniSmazano", id, {});
+    await this.rebuildPrehled();
+  }
+
+  /**
+   * Blok „Vyrovnání firmy“ v Michalově listu Vyrovnání: vpravo vedle jeho tabulky (od sloupce N,
+   * v prvních pěti sloupcích, které jsou celé prázdné), aby nezasáhl do jeho vzorců. Nahoře stav po lidech
+   * (podle listu, pokladna od prosince, vyrovnáno, zbývá), pod tím všechna vyrovnání. Blok je celý appky,
+   * při každé změně se přepíše; Michalovy buňky appka nemění.
+   */
+  async writeVyrovnani(stav) {
+    const name = "Vyrovnání";
+    if (!this.sheets.has(name)) { this.warnings.push("v tabulce není list Vyrovnání, vyrovnání je jen v appce"); return; }
+    const HEAD = "Vyrovnání firmy (zapisuje appka gg doklady)";
+    const grid = await G.getValues(this.sid, G.rng(name, "A1:AZ600"), "FORMATTED_VALUE");
+    const used = (r, c) => { const v = grid[r]?.[c]; return v !== "" && v != null; };
+    const W = 5;
+    let col = -1;
+    for (let c = 13; c < 50; c++) if (String(grid[0]?.[c] ?? "").trim() === HEAD) { col = c; break; }
+    if (col < 0) {
+      for (let c = 13; c < 50 - W; c++) {
+        let free = true;
+        for (let r = 0; r < Math.max(grid.length, 1) && free; r++) for (let k = 0; k < W; k++) if (used(r, c + k)) { free = false; break; }
+        if (free) { col = c; break; }
+      }
+    }
+    if (col < 0) { this.warnings.push("v listu Vyrovnání není vpravo volné místo pro vyrovnání"); return; }
+    // dosavadní blok končí prvními dvěma prázdnými řádky po sobě
+    let end = 0;
+    if (String(grid[0]?.[col] ?? "").trim() === HEAD) {
+      const rowEmpty = (r) => ![...Array(W).keys()].some((k) => used(r, col + k));
+      end = 1;
+      while (end < 600 && !(rowEmpty(end) && rowEmpty(end + 1))) end++;
+    }
+    const people = stav.filter((s) => s.list || s.pokladna || s.vyrovnano || this.db.people.includes(s.who));
+    const list = [...this.db.vyrovnani].sort((a, b) => (a.kdy < b.kdy ? -1 : 1));
+    const rows = [
+      [HEAD, "", "", "", ""],
+      ["kdo", "podle listu", "pokladna od 12/26", "vyrovnáno", "zbývá"],
+      ...people.map((s) => [s.who, s.list, s.pokladna, s.vyrovnano, s.zbyva]),
+      ["", "", "", "", ""],
+      ["datum", "komu", "kolik", "jak", "z účtu"],
+      ...list.map((v) => [sheetSerial(v.kdy), v.who, Number(v.kolik), v.pozn || "", v.ucet ? "ano" : "ne"]),
+    ];
+    const sheetId = this.sheets.get(name).sheetId;
+    const R = (r0, r1, c0 = col, c1 = col + W) => ({ sheetId, startRowIndex: r0, endRowIndex: r1, startColumnIndex: c0, endColumnIndex: c1 });
+    const total = Math.max(end, rows.length);
+    const YEL = { red: 1, green: 0.949, blue: 0.8 };
+    const pr = people.length, er = 2 + pr + 2; // řádek hlavičky seznamu = 2 + pr + 1, data od er
+    await G.batchUpdate(this.sid, [{ updateCells: { range: R(0, total + 1), fields: "userEnteredValue,userEnteredFormat" } }]);
+    await G.batchUpdateValues(this.sid, [{ range: G.rng(name, `${A1c(0, col)}:${A1c(rows.length - 1, col + W - 1)}`), values: rows }]);
+    await G.batchUpdate(this.sid, [
+      { repeatCell: { range: R(0, 1, col, col + 1), cell: { userEnteredFormat: { textFormat: { bold: true }, wrapStrategy: "OVERFLOW_CELL" } }, fields: "userEnteredFormat.textFormat,userEnteredFormat.wrapStrategy" } },
+      { repeatCell: { range: R(1, 2), cell: { userEnteredFormat: { backgroundColor: YEL, textFormat: { bold: true } } }, fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat" } },
+      { repeatCell: { range: R(2 + pr + 1, 2 + pr + 2), cell: { userEnteredFormat: { backgroundColor: YEL, textFormat: { bold: true } } }, fields: "userEnteredFormat.backgroundColor,userEnteredFormat.textFormat" } },
+      { repeatCell: { range: R(2, 2 + pr, col + 1, col + W), cell: { userEnteredFormat: { numberFormat: KC } }, fields: "userEnteredFormat.numberFormat" } },
+      ...(list.length ? [
+        { repeatCell: { range: R(er, er + list.length, col, col + 1), cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "yy-mm-dd" }, horizontalAlignment: "LEFT" } }, fields: "userEnteredFormat.numberFormat,userEnteredFormat.horizontalAlignment" } },
+        { repeatCell: { range: R(er, er + list.length, col + 2, col + 3), cell: { userEnteredFormat: { numberFormat: KC } }, fields: "userEnteredFormat.numberFormat" } },
+      ] : []),
+    ]);
+  }
   async setBalance(kolik) {
     await this.log("zustatek", "", { kolik: Number(kolik), at: Date.now() });
     await this.rebuildPrehled();
@@ -1885,7 +1964,7 @@ export class GoogleStore {
 }
 
 /** A1 adresa buňky (řádek, sloupec od 0). */
-const A1c = (r, c) => `${String.fromCharCode(65 + c)}${r + 1}`;
+const A1c = (r, c) => `${c >= 26 ? String.fromCharCode(64 + Math.floor(c / 26)) : ""}${String.fromCharCode(65 + (c % 26))}${r + 1}`;
 const PREHLED_MONTHS = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září", "říjen", "listopad", "prosinec"];
 
 /**
