@@ -1237,11 +1237,10 @@ async function viewVyrovnani(edit = null) {
     <main>
       <h1 class="title">vyrovnání</h1>
       <p class="lead">kolik kdo zaplatil ze svého (pokladna) a firma mu to ještě neproplatila.</p>
-      <div class="people">${shown.map((s) => `<div class="person"><small>${esc(s.who)} · dlužíme</small><b>${f.kc(s.zbyva)}</b><small>list Vyrovnání ${f.kc(s.list)}${s.pokladna ? ` + od prosince ${f.kc(s.pokladna)}` : ""}${s.vyrovnano ? ` − vyrovnáno ${f.kc(s.vyrovnano)}` : ""}</small></div>`).join("")}</div>
+      <div class="people">${shown.map((s) => `<div class="person"><small>${esc(s.who)}</small><b>${f.kc(s.zbyva)}</b>${s.pokladna || s.vyrovnano ? `<small>z listu ${f.kc(s.list)}${s.pokladna ? ` + pokladna ${f.kc(s.pokladna)}` : ""}${s.vyrovnano ? ` − vyrovnáno ${f.kc(s.vyrovnano)}` : ""}</small>` : ""}</div>`).join("")}</div>
       ${canVyr ? h`
-      <button class="btn sec small mt" data-act="vyr-new" ${ed ? "hidden" : ""}>firma se vyrovnala…</button>
       <section class="card mt vyr-form" id="vyr-form" ${ed ? "" : "hidden"}>
-        <h2>${ed ? "upravit vyrovnání" : "firma se vyrovnala"}</h2>
+        <h2>${ed ? "upravit vyrovnání" : "vyrovnat se"}</h2>
         <div class="field"><label for="vyr-who">s kým</label><select id="vyr-who">${shown.map((s) => `<option ${(ed ? ed.who : "") === s.who ? "selected" : ""}>${esc(s.who)}</option>`).join("")}</select></div>
         <div class="row2">
           <div class="field"><label for="vyr-kolik">kolik (Kč)</label><input id="vyr-kolik" inputmode="decimal" autocomplete="off" placeholder="0,00" value="${ed ? esc(f.amountInput(ed.kolik)) : ""}"></div>
@@ -1273,7 +1272,8 @@ async function viewVyrovnani(edit = null) {
           </details>`;
           }).join("")}
         </section>`).join("") : `<div class="empty">nikdo zatím nic neplatil ze svého. krása.</div>`}
-    </main>`;
+    </main>
+    ${canVyr ? `<div class="cta" id="vyr-cta" ${ed ? "hidden" : ""}><button class="btn" data-act="vyr-new">vyrovnat se</button></div>` : ""}`;
   // náhled: kolik mu po vyrovnání zbude
   const preview = () => {
     const el = document.getElementById("vyr-po");
@@ -1294,7 +1294,13 @@ async function viewVyrovnani(edit = null) {
     const b = e.target.closest("button");
     if (!b) return;
     const act = b.dataset.act;
-    if (act === "vyr-new") { b.hidden = true; document.getElementById("vyr-form").hidden = false; document.getElementById("vyr-kolik").focus(); return; }
+    if (act === "vyr-new") {
+      document.getElementById("vyr-cta").hidden = true;
+      const form = document.getElementById("vyr-form");
+      form.hidden = false; form.scrollIntoView({ block: "start", behavior: "smooth" });
+      document.getElementById("vyr-kolik").focus({ preventScroll: true });
+      return;
+    }
     if (act === "vyr-cancel") { await viewVyrovnani(); return; }
     if (b.dataset.vyr) { await viewVyrovnani(b.dataset.vyr); return; }
     if (act === "vyr-save") {
