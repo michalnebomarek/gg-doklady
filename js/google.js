@@ -340,6 +340,12 @@ export async function updateValues(sheetId, range, values) {
   return api(`${SHEETS}/${sheetId}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { range, values } });
 }
 
+/** Výšky řádků (px) v rozsahu, jen pro kopírování vzhledu. */
+export async function rowHeights(sheetId, range) {
+  const r = await api(`${SHEETS}/${sheetId}?ranges=${encodeURIComponent(range)}&fields=sheets(data(rowMetadata(pixelSize)))`);
+  return (r.sheets?.[0]?.data?.[0]?.rowMetadata || []).map((m) => m.pixelSize);
+}
+
 export async function batchUpdateValues(sheetId, data) {
   return api(`${SHEETS}/${sheetId}/values:batchUpdate`, { method: "POST", body: { valueInputOption: "USER_ENTERED", data } });
 }

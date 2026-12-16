@@ -1469,6 +1469,119 @@ export class GoogleStore {
     this.warnings.push("list Přehled přepsala starší verze appky na jiném zařízení, vrátil jsem ho ze zálohy");
   }
 
+  /**
+   * Nový rok / nový měsíc do Michalova Přehledu (Michal 2026-12-16: „sama“, ve stylu jeho prosince).
+   * Rok: zkopíruje celý blok nejnovějšího roku (hodnoty, vzorce i vzhled) nad něj a přepíše letopočet,
+   * řádek „Aktuálně na účtu“ nekopíruje. Měsíc: nad nejnovější měsíc vloží řádky a každému dá vzhled
+   * odpovídajícího řádku z nejnovějšího měsíce (nadpis, Náklady, kategorie, Příjmy, aktivita, mezera).
+   * Čísla pak doplní fillPrehled. Nic nemaže, starší bloky nechává být.
+   */
+  async extendPrehled(data, years) {
+    const PR = this.N("Přehled");
+    const sheetId = () => this.sheets.get(PR).sheetId;
+    const cap = (t, like) => (like === like.toUpperCase() && like !== like.toLowerCase() ? t.toUpperCase() : t);
+    const MONTHS_CZ = ["Leden", "Únor", "Březen", "Duben", "Květen", "Červen", "Červenec", "Srpen", "Září", "Říjen", "Listopad", "Prosinec"];
+    for (let guard = 0; guard < 6; guard++) {
+      const vals = await G.getValues(this.sid, G.rng(PR, "A1:Z400"));
+      const P = parsePrehled(vals);
+      const yb = P.blocks.filter((b) => b.key.startsWith("y")).sort((a, b) => (a.key < b.key ? 1 : -1))[0];
+      const mb = P.blocks.filter((b) => b.key.startsWith("m")).sort((a, b) => (a.key < b.key ? 1 : -1))[0];
+      const heights = await G.rowHeights(this.sid, G.rng(PR, "A1:A400")).catch(() => []);
+      const copyH = (from, to) => (heights[from] ? [{ updateDimensionProperties: { range: { sheetId: sheetId(), dimension: "ROWS", startIndex: to, endIndex: to + 1 }, properties: { pixelSize: heights[from] }, fields: "pixelSize" } }] : []);
+      const rowRange = (r0, r1) => ({ sheetId: sheetId(), startRowIndex: r0, endRowIndex: r1, startColumnIndex: 0, endColumnIndex: 26 });
+      // --- nový rok ---
+      const newYear = yb && years.map((y) => y.y).filter((y) => y > yb.key.slice(1)).sort()[0];
+      if (newYear) {
+        let end = yb.end;
+        const balRow = P.rows.find((x) => x.r >= yb.start && x.r < yb.end && x.label === "aktuálně na účtu");
+        if (balRow) end = balRow.r;
+        const S = yb.start, N = end - S;
+        if (N < 1) return;
+        const req = [{ insertDimension: { range: { sheetId: sheetId(), dimension: "ROWS", startIndex: S, endIndex: S + N }, inheritFromBefore: false } },
+          { copyPaste: { source: rowRange(S + N, end + N), destination: rowRange(S, S + N), pasteType: "PASTE_NORMAL" } }];
+        for (let i = 0; i < N; i++) req.push(...copyH(S + i, S + i));
+        await G.batchUpdate(this.sid, req);
+        const h = P.rows.find((x) => x.r === S);
+        const old = vals[S][h.yi];
+        await G.batchUpdateValues(this.sid, [{ range: G.rng(PR, A1c(S, h.yi)), values: [[typeof old === "number" ? Number(newYear) : String(old).replace(/\d{4}/, newYear)]] }]);
+        continue;
+      }
+      // --- nový měsíc ---
+      if (!mb) return;
+      const missing = data.map((d) => d.m).filter((m) => m > mb.key.slice(1)).sort();
+      if (!missing.length) return;
+      const d = data.find((x) => x.m === missing[0]);
+      const inB = P.rows.filter((x) => x.r >= mb.start && x.r < mb.end);
+      const head = inB.find((x) => x.kind === "mhead");
+      // vzor řádku hledáme v nejnovějším měsíci, a když tam není (třeba očekávané příjmy), ve starších
+      const monthRows = P.blocks.filter((x) => x.key.startsWith("m")).sort((a, b) => (a.key < b.key ? 1 : -1))
+        .flatMap((bl) => P.rows.filter((x) => x.r >= bl.start && x.r < bl.end));
+      const find = (pred) => monthRows.find(pred);
+      const T = {
+        naklady: find((x) => x.label === "náklady"),
+        itemN: find((x) => x.sub === "n" && x.kind === "row" && x.label !== "náklady" && !x.label.startsWith("osobní výdaje") && x.num >= 0),
+        osobni: find((x) => x.kind === "row" && x.label.startsWith("osobní výdaje")),
+        prijmy: find((x) => x.label === "příjmy"),
+        itemP: find((x) => x.sub === "p" && x.kind === "row" && x.label !== "příjmy" && x.num >= 0),
+        ocek: find((x) => x.label === "očekávané příjmy"),
+        itemE: find((x) => x.sub === "e" && x.kind === "row" && x.label !== "očekávané příjmy" && x.num >= 0),
+      };
+      if (!T.naklady || !T.prijmy) return; // neznámá stavba bloku: radši nic
+      T.itemN ||= T.naklady; T.itemP ||= T.itemN; T.ocek ||= T.prijmy; T.itemE ||= T.itemP; T.osobni ||= T.itemN;
+      const blankBefore = (t) => t && !(vals[t.r - 1] || []).some((v) => v !== "" && v != null) && t.r - 1 > head.r;
+      let spacing = 0;
+      while (head.r - 1 - spacing >= 0 && !(vals[head.r - 1 - spacing] || []).some((v) => v !== "" && v != null)) spacing++;
+      spacing = Math.min(spacing, 3);
+      const blankSrc = spacing ? head.r - 1 : (inB.find((x) => x.kind === "blank") || {}).r;
+      const out = []; // { t: řádek vzoru, label, num, pct, grey }
+      const raw = (t) => String(vals[t.r][t.li]);
+      const hasEx = /\S\s{2,}\S/.test(raw(T.itemN));
+      out.push({ t: head, label: cap(`${MONTHS_CZ[Number(d.m.slice(5)) - 1]} ${d.m.slice(0, 4)}`, raw(head)) });
+      out.push({ t: T.naklady, label: raw(T.naklady), num: d.provozni });
+      for (const [k, c] of d.cats) {
+        const ex = hasEx ? [...c.co].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([n]) => n) : [];
+        const extra = ex.length ? `  ${ex.join(", ")}${c.co.size > 3 ? ", …" : ""}` : "";
+        out.push({ t: T.itemN, label: k + extra, num: c.sum, pct: d.provozni ? c.sum / d.provozni : null, grey: extra ? k.length : null });
+      }
+      if (d.osobni) out.push({ t: T.osobni, label: T.osobni === T.itemN ? "Osobní výdaje (mimo firmu)" : raw(T.osobni), num: d.osobni });
+      if (blankBefore(T.prijmy) && blankSrc != null) out.push({ blank: true });
+      out.push({ t: T.prijmy, label: raw(T.prijmy), num: d.prijmy });
+      for (const [k, v] of d.inc) out.push({ t: T.itemP, label: k, num: v });
+      if (d.exp.length) {
+        if (blankBefore(T.ocek) && blankSrc != null) out.push({ blank: true });
+        out.push({ t: T.ocek, label: T.ocek === T.prijmy ? "Očekávané příjmy" : raw(T.ocek), num: d.exp.reduce((a, x) => a + (Number(x.kolik) || 0), 0) });
+        const spl = /splatnost/i.test(raw(T.itemE));
+        for (const x of d.exp) {
+          const [, mm, dd] = String(x.splatnost).split("-");
+          out.push({ t: T.itemE, label: spl ? `${x.co}  splatnost ${Number(dd)}. ${Number(mm)}.` : String(x.co), num: Number(x.kolik) || 0, grey: spl ? String(x.co).length : null });
+        }
+      }
+      for (let i = 0; i < spacing; i++) out.push({ blank: true });
+      const S = head.r, N = out.length;
+      const shift = (r) => (r >= S ? r + N : r);
+      const req = [{ insertDimension: { range: { sheetId: sheetId(), dimension: "ROWS", startIndex: S, endIndex: S + N }, inheritFromBefore: false } }];
+      out.forEach((o, i) => {
+        const src = o.blank ? blankSrc : o.t.r;
+        if (src == null) return;
+        req.push({ copyPaste: { source: rowRange(shift(src), shift(src) + 1), destination: rowRange(S + i, S + i + 1), pasteType: "PASTE_FORMAT" } });
+        req.push(...copyH(src, S + i));
+      });
+      await G.batchUpdate(this.sid, req);
+      const writes = [], runs = [];
+      out.forEach((o, i) => {
+        if (o.blank) return;
+        writes.push({ range: G.rng(PR, A1c(S + i, o.t.li)), values: [[o.label]] });
+        if (o.num != null && o.t.num >= 0) writes.push({ range: G.rng(PR, A1c(S + i, o.t.num)), values: [[Math.round(o.num * 100) / 100]] });
+        if (o.pct != null && o.t.pct >= 0) writes.push({ range: G.rng(PR, A1c(S + i, o.t.pct)), values: [[Math.round(o.pct * 10000) / 10000]] });
+        if (o.grey != null) runs.push({ updateCells: { range: { sheetId: sheetId(), startRowIndex: S + i, endRowIndex: S + i + 1, startColumnIndex: o.t.li, endColumnIndex: o.t.li + 1 }, fields: "textFormatRuns", rows: [{ values: [{ textFormatRuns: [
+          { startIndex: 0, format: {} }, { startIndex: o.grey, format: { foregroundColor: { red: 0.5, green: 0.525, blue: 0.545 }, bold: false } },
+        ] }] }] } });
+      });
+      await G.batchUpdateValues(this.sid, writes);
+      if (runs.length) await G.batchUpdate(this.sid, runs);
+    }
+  }
+
   /** Čísla pro Přehled: roky (celý rok) a měsíce od prosince 2026 do dneška. */
   async prehledData() {
     const FROM = "2026-12";
@@ -1527,9 +1640,10 @@ export class GoogleStore {
    */
   async fillPrehled() {
     const PR = this.N("Přehled");
+    const { data, years } = await this.prehledData();
+    try { await this.extendPrehled(data, years); } catch (e) { this.warnings.push(`nový měsíc do Přehledu se nepodařilo přidat: ${e.message}`); }
     const vals = await G.getValues(this.sid, G.rng(PR, "A1:Z400"));
     const formulas = await G.getFormulas(this.sid, G.rng(PR, "A1:Z400"));
-    const { data, years } = await this.prehledData();
     const MONTHS = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září", "říjen", "listopad", "prosinec"];
     // co kam patří: blok → podsekce → popis → [částka, podíl]
     const want = new Map();
@@ -1768,6 +1882,43 @@ export class GoogleStore {
       { updateSheetProperties: { properties: { sheetId, gridProperties: { hideGridlines: true, frozenRowCount: 0 } }, fields: "gridProperties.hideGridlines,gridProperties.frozenRowCount" } },
     ]);
   }
+}
+
+/** A1 adresa buňky (řádek, sloupec od 0). */
+const A1c = (r, c) => `${String.fromCharCode(65 + c)}${r + 1}`;
+const PREHLED_MONTHS = ["leden", "únor", "březen", "duben", "květen", "červen", "červenec", "srpen", "září", "říjen", "listopad", "prosinec"];
+
+/**
+ * Stavba Michalova Přehledu: řádky (nadpis roku / měsíce, řádek s popisem, prázdný) a bloky
+ * (rok „2026“, měsíc „Prosinec 2026“ až po další nadpis). U řádku: sloupec popisu, první číslo vpravo, podíl.
+ */
+function parsePrehled(vals) {
+  const rows = [], blocks = [];
+  let block = "", sub = "", last = -1;
+  const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+  vals.forEach((row, r) => {
+    row = row || [];
+    if (row.some((v) => v !== "" && v != null)) last = r;
+    const li = row.findIndex((v) => typeof v === "string" && v.trim() && !(r === 0 && v === "přehled nákladů a příjmů"));
+    const yi = row.findIndex((v) => /^\d{4}$/.test(String(v).trim()));
+    const open = (key) => { if (blocks.length && blocks[blocks.length - 1].end == null) blocks[blocks.length - 1].end = r; blocks.push({ key, start: r, end: null }); };
+    if (yi >= 0 && (li < 0 || li > yi) && !row.slice(yi + 1).some(isNum)) {
+      block = `y${String(row[yi]).trim()}`; sub = ""; open(block); rows.push({ r, kind: "yhead", block, yi }); return;
+    }
+    if (li < 0) { rows.push({ r, kind: "blank", block, sub }); return; }
+    const label = normLabel(row[li]);
+    const mh = /^(\S+)\s+(\d{4})$/.exec(label);
+    if (mh && PREHLED_MONTHS.includes(mh[1])) {
+      block = `m${mh[2]}-${String(PREHLED_MONTHS.indexOf(mh[1]) + 1).padStart(2, "0")}`; sub = "n"; open(block);
+      rows.push({ r, kind: "mhead", block, li, label }); return;
+    }
+    if (block.startsWith("m")) { if (label === "příjmy") sub = "p"; else if (label === "očekávané příjmy") sub = "e"; }
+    const num = row.findIndex((v, j) => j > li && isNum(v));
+    const pct = num >= 0 && isNum(row[num + 1]) && Math.abs(row[num + 1]) <= 1 ? num + 1 : -1;
+    rows.push({ r, kind: "row", block, sub, li, label, num, pct });
+  });
+  if (blocks.length && blocks[blocks.length - 1].end == null) blocks[blocks.length - 1].end = last + 1;
+  return { rows, blocks };
 }
 
 function stripThumbs(d) {
